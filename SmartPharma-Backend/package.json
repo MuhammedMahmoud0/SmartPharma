@@ -6,7 +6,7 @@
     "scripts": {
         "start": "node dist/server.js",
         "dev": "tsx watch src/server.ts",
-        "build": "rimraf dist && tsc",
+        "build": "rimraf dist && tsc -p tsconfig.build.json",
         "check": "tsc --noEmit",
         "db:generate": "pnpm drizzle-kit generate",
         "db:migrate": "pnpm drizzle-kit migrate",
