@@ -10,6 +10,11 @@ dist/
 .env.*
 !.env.example
 http-client.private.env.json
+.freellm_key
+opencode.json
+
+# Personal rules
+.agents/personal-rules/
 
 # Logs
 *.log

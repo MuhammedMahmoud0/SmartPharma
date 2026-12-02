@@ -1,41 +1,109 @@
-# AGENTS.md
+# AGENTS.md — SmartPharma Backend
 
-SmartPharma backend: Express 5 + TypeScript (CommonJS) API. Early-stage scaffold — most feature code is still empty placeholders, so verify a module exists before assuming it works.
+SmartPharma API: Express 5 + TypeScript (CommonJS), PostgreSQL + Drizzle. The
+skills in `.agents/skills/` are discovered automatically; your personal global
+rules (`~/.config/opencode/AGENTS.md`) still apply on top.
 
-## Commands
+## Core rules
 
-- `pnpm install` — pnpm 11 only (enforced via `devEngines`); do not use npm/yarn.
-- `pnpm dev` — `tsx watch src/server.ts`, serves `http://localhost:4000/api`; health is `GET /api/health`.
-- `pnpm check` — `tsc --noEmit`. This is the only reliable static check right now.
-- `pnpm build` — `rimraf dist && tsc` → CommonJS in `dist/`; `pnpm start` runs `dist/server.js`.
-- `pnpm exec prettier --write <path>` — there is no `format` script. Config: 4-space indent, 80 cols, LF.
+- Match the request to a skill first; if one applies, load it before writing code.
+- Follow the skill workflow exactly; stop at the human checkpoints it defines.
+- Read this file and `package.json` before reading code; there is no docs index
+  and `../README.md` is stale about database status.
+- Ask before changing files, dependencies, schema, migrations, or running
+  non-read-only commands.
+- Backend owns business rules, auth, state, schema design, and API contracts.
+  Do not write UI code; hand the contract to the UI layer.
 
-## Broken / absent — don't trust blindly
+## Project profile
 
-- No linting is configured: the `lint`/`lint:fix` scripts, ESLint config, and ESLint deps were all removed. Don't run or reintroduce `pnpm lint`; Prettier is the only style tool.
-- `pnpm db:generate|migrate|push|studio` fail: no `drizzle.config.*` and no schema files exist. A config + schema must be created first.
-- No test runner, test files, or CI workflows exist. Do not invent `pnpm test`.
-- These files are 0 bytes and intentionally unimplemented: `src/modules/auth/*`, `src/routes/v1/index.ts`, `src/db/*`, `src/config/{index,mail,oauth,swagger}.ts`, `src/middlewares/{auth,rate-limit,validation}.middleware.ts`. Auth does not exist yet.
+```text
+- Language/runtime: TypeScript 7 (CommonJS) on Node 26; pnpm 11.5.2
+- Framework:        Express 5
+- Package manager:  pnpm only (devEngines pins ^11.5.2; use pnpm dlx, not npx)
+- Source layout:    src/, entry src/server.ts, build to dist/ (gitignored)
+- DB/ORM:           PostgreSQL 17 + Drizzle; schema in src/db/schema + relations
+- Validation:       Zod at the env boundary; add request/params/query validation
+- Auth/session:     not implemented; auth module and middleware are empty
+- Docs index:       none; ../README.md is stale about database status
+- Commands:         dev `pnpm dev` | build `pnpm build` | start `pnpm start` | typecheck `pnpm check` | db `pnpm db:generate` then `db:migrate` | format `pnpm exec prettier --write`
+- Never touch:      dist/, pnpm-lock.yaml, existing migrations, .env*
+- Conventions:      Prettier 4-space/80 cols/LF; throw CustomError subclasses
+```
 
-## Layout and wiring
+## Intent → skill (backend)
 
-- `src/server.ts` → `src/app.ts`; router is mounted at `/api`. `src/routes/index.ts` defines `/health` inline; the `v1` router is not mounted.
-- `app.ts` only wires `express.json`, pino HTTP logging, CORS, cookies, and the router. `helmet`, `compression`, `morgan`, `bcrypt`, `jsonwebtoken`, `pg`, and `drizzle-orm` are installed but unused — don't assume security headers, compression, or DB access exist yet.
-- Feature modules live under `src/modules/<name>/` with `.routes`, `.controller`, `.service`, `.repository`, `.validation`, `.types`, `index.ts`. Only the `auth` directory exists (empty), so mirror this layout for new modules.
-- Errors: throw classes from `src/errors/custom.error.ts`; `src/middlewares/error.middleware.ts` serializes them as `{ status: "fail"|"error", message, code?, stack? }` and hides non-`CustomError` messages in production. Add new error classes there instead of calling `res.status` directly.
-- `src/config/env.ts` validates env with zod at import time and calls `process.exit(1)` on failure. Only `PORT`, `NODE_ENV`, `DATABASE_URL` are validated; JWT secret vars exist in `.env` but their schema entries are commented out.
-- `req.user` / `req.tenant` augmentation is declared in `src/types/http.d.ts` for both `http.IncomingMessage` and `Express.Request`.
+| Intent                                                  | Skill                                                                                                             |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| New feature or endpoint                                 | `spec-driven-development` → `api-and-interface-design` → `incremental-implementation` → `test-driven-development` |
+| Vague request, unclear requirements                     | `interview-me` → `spec-driven-development`                                                                        |
+| Raw idea, need options first                            | `idea-refine`                                                                                                     |
+| Plan that feels too large                               | `planning-and-task-breakdown`                                                                                     |
+| New or changed REST/GraphQL contract                    | `api-and-interface-design`                                                                                        |
+| Auth, sessions, cookies, untrusted input, third parties | `security-and-hardening`                                                                                          |
+| Logging, metrics, tracing, alerting                     | `observability-and-instrumentation`                                                                               |
+| Bug, failing test, unexpected behavior                  | `debugging-and-error-recovery`                                                                                    |
+| Refactor or cleanup, behavior unchanged                 | `code-simplification`                                                                                             |
+| Review before merge                                     | `code-review-and-quality`                                                                                         |
+| Schema change, column rename/drop, removing an API      | `deprecation-and-migration` + `planning-and-task-breakdown`                                                       |
+| Slow query, N+1, high CPU/memory                        | `performance-optimization`                                                                                        |
+| ADRs, API docs, stale docs                              | `documentation-and-adrs`                                                                                          |
+| Commit, branch, PR, release, changelog                  | `git-workflow-and-versioning`                                                                                     |
+| Pipeline, quality gates, deploy                         | `ci-cd-and-automation`                                                                                            |
+| Production launch, rollout, rollback                    | `shipping-and-launch`                                                                                             |
+| Set or enforce a quality bar                            | `constraint-driven-development`                                                                                   |
+| High-stakes change (auth, payments, irreversible ops)   | `doubt-driven-development`                                                                                        |
+| Verify an approach against official docs                | `source-driven-development`                                                                                       |
+| Session start, context setup                            | `context-engineering` + `using-agent-skills`                                                                      |
 
-## Gotchas
+## Lifecycle
 
-- `cors({ origin: [] })` in `src/app.ts` blocks every browser origin; add origins when wiring a frontend.
-- docker-compose creates Postgres database `smartpharma` on port 5432, but `.env.example` still points `DATABASE_URL` at `chat_app`. The real, gitignored `.env` uses `smartpharma`.
-- `.env` must exist before `pnpm dev`/`pnpm start` (env parsing exits the process); `pnpm check` and `pnpm build` do not load it.
-- `dist/` is present but not in `.gitignore`; `pnpm build` deletes and regenerates it. Never hand-edit `dist/`.
-- `rest-client/*.rest` uses `http://localhost:4000/api/v1`, but that router is empty and unmounted — point requests at `/api/health` until v1 is implemented.
+- DEFINE → `spec-driven-development` (+ `interview-me` when underspecified)
+- CONTRACT → `api-and-interface-design`
+- PLAN → `planning-and-task-breakdown`
+- BUILD → `incremental-implementation` + `test-driven-development`
+- HARDEN → `security-and-hardening` + `observability-and-instrumentation`
+- VERIFY → `debugging-and-error-recovery`
+- REVIEW → `code-review-and-quality` (+ `doubt-driven-development` when risky)
+- SHIP → `shipping-and-launch` (+ `deprecation-and-migration` for breaking changes)
 
-## Package manager
+## Loading a skill.
 
-- This project uses pnpm only. Never use npm or npx.
-- Use `pnpm dlx <pkg>` instead of `npx <pkg>`.
-- Install with `pnpm add`, run scripts with `pnpm run`.
+- Mention `@skill-id` in a prompt, or use the `skill` tool with the exact ID.
+- The ID is the directory name, e.g. `security-and-hardening` — not the
+  frontmatter `name`.
+- Read `SKILL.md` first; open `references/` or `scripts/` only when it tells you to.
+- If a skill seems missing, confirm the folder exists as
+  `.agents/skills/<id>/SKILL.md` and that the session was restarted.
+
+## Project additions
+
+- Only `/api/health` is routed. `src/routes/v1/index.ts` is empty and not
+  mounted, while `rest-client/*.rest` points at `/api/v1`.
+- Empty scaffolds: `src/modules/auth/*`, `src/db/seed.ts`,
+  `src/config/{index,mail,oauth,swagger}.ts`, and
+  `src/middlewares/{auth,rate-limit,validation,tenent}.middleware.ts`. Auth does
+  not exist yet (`tenent` is misspelled).
+- `src/app.ts` wires only JSON, pino HTTP logging, CORS, cookies, and the
+  router. `helmet` and `compression` are installed but unused, and
+  `cors({ origin: [] })` blocks every browser origin.
+- Throw errors from `src/errors/custom.error.ts`; the error middleware returns
+  `{ status, message, code?, stack? }` and hides unknown messages in production.
+- `src/config/env.ts` validates only `PORT`, `NODE_ENV`, and `DATABASE_URL` and
+  exits on failure. `.env` is required for `dev`/`start`; JWT variables are
+  present but not validated or used.
+- `req.user` / `req.tenant` are typed in `src/types/http.d.ts`, but the auth and
+  tenant middleware do not populate them yet.
+- Schema flow: edit `src/db/schema` + `src/db/relations` → `pnpm db:generate` →
+  inspect SQL → `pnpm db:migrate`. Don't hand-edit migrations or use `db:push`
+  when migration history matters. Docker Compose runs `smartpharma` on 5432.
+- Feature modules live in `src/modules/<name>/` with `.routes.ts`,
+  `.controller.ts`, `.service.ts`, `.repository.ts`, `.validation.ts`,
+  `.types.ts`, and `index.ts`; mirror the empty `auth` scaffold.
+- No test runner, test files, lint script, or CI workflows exist; `pnpm check`
+  is the only static check.
+
+## Anti-rationalization
+
+These thoughts are wrong: "this is too small for a skill", "I can implement it
+quickly", "I'll gather context first". Check for a matching skill first.
