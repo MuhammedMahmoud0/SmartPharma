@@ -1,5 +1,6 @@
 import { pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { pharmacyStatusEnum } from "./enums";
+import { users } from "./users";
 
 export const pharmacies = pgTable("pharmacies", {
     id: uuid("id").primaryKey().defaultRandom(),
@@ -15,6 +16,11 @@ export const pharmacies = pgTable("pharmacies", {
         .notNull()
         .unique(),
     status: pharmacyStatusEnum("status").notNull().default("PENDING"),
+    reviewNote: text("review_note"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewedByUserId: uuid("reviewed_by_user_id").references(() => users.id, {
+        onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
         .notNull()
         .defaultNow(),

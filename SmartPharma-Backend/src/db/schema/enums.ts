@@ -21,3 +21,11 @@ export const membershipStatusEnum = pgEnum("membership_status", [
     "ACTIVE",
     "SUSPENDED",
 ]);
+
+export const otpPurposeEnum = pgEnum("otp_purpose", [
+    "EMAIL_VERIFICATION",
+    "PASSWORD_RESET",
+    "EMAIL_CHANGE",
+]);
+
+export const oauthProviderEnum = pgEnum("oauth_provider", ["GOOGLE"]);

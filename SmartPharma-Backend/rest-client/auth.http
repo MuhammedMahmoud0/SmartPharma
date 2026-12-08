@@ -1,0 +1,209 @@
+# Phase 2A/2B — register, login, /me, sessions
+#
+# Run from Neovim with Kulala, top to bottom. The login post-request script
+# stores ACCESS_TOKEN in Kulala globals for the /me request below.
+#
+# In development the login response also includes refreshToken in the body so
+# the flow is easy to test without a cookie jar. Production is cookie-only.
+# The httpOnly `sp_refresh` cookie is set by /auth/login and scoped to
+# /api/v1/auth.
+
+### Register a new user (expect 201)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+    "firstName": "Nora",
+    "lastName": "New",
+    "email": "new.{{$timestamp}}@smartpharma.dev",
+    "password": "StrongPass123!",
+    "phone": "+20100000000"
+}
+
+### Register an existing email (expect 409 EMAIL_ALREADY_EXISTS)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+    "firstName": "Omar",
+    "lastName": "Owner",
+    "email": "{{ownerAEmail}}",
+    "password": "StrongPass123!"
+}
+
+### Invalid register body (expect 400 VALIDATION_ERROR with details)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+    "firstName": "",
+    "lastName": "New",
+    "email": "not-an-email",
+    "password": "short"
+}
+
+### Login as owner A (expect 200)
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{ownerAEmail}}",
+    "password": "{{devPassword}}"
+}
+
+> {%
+    client.global.set("ACCESS_TOKEN", response.body.data.accessToken);
+    client.global.set("REFRESH_TOKEN", response.body.data.refreshToken);
+%}
+
+### Me with the access token (expect 200, Alpha membership)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{ACCESS_TOKEN}}
+
+### Wrong password (expect 401 INVALID_CREDENTIALS)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{ownerAEmail}}",
+    "password": "WrongPassword123!"
+}
+
+### Unknown email (expect 401 INVALID_CREDENTIALS)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "nobody@smartpharma.dev",
+    "password": "WrongPassword123!"
+}
+
+### Deactivated account (expect 401 INVALID_CREDENTIALS)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{inactiveEmail}}",
+    "password": "{{devPassword}}"
+}
+
+### Unverified account, flag is false until Phase 3 (expect 200)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{unverifiedEmail}}",
+    "password": "{{devPassword}}"
+}
+
+### Me without a token (expect 401 UNAUTHORIZED)
+GET {{baseUrl}}/auth/me
+
+
+# Phase 2B — sessions
+#
+# The refresh token is in the login body in development; the cookie is set too.
+# Reuse detection revokes the whole family, so re-login after the replay checks.
+
+### Refresh (expect 200, rotates the token)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+    "refreshToken": "{{REFRESH_TOKEN}}"
+}
+
+> {%
+    client.global.set("ROTATED_REFRESH_TOKEN", response.body.data.refreshToken);
+%}
+
+### Replay the original refresh token (expect 401 REFRESH_TOKEN_REUSE)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+    "refreshToken": "{{REFRESH_TOKEN}}"
+}
+
+### Rotated token is dead after reuse detection (expect 401 INVALID_REFRESH_TOKEN)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+    "refreshToken": "{{ROTATED_REFRESH_TOKEN}}"
+}
+
+### Log in again after family revocation (expect 200)
+# @name loginForSessions
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{ownerAEmail}}",
+    "password": "{{devPassword}}"
+}
+
+> {%
+    client.global.set("ACCESS_TOKEN", response.body.data.accessToken);
+    client.global.set("REFRESH_TOKEN", response.body.data.refreshToken);
+%}
+
+### List sessions (expect 200, isCurrent true for this one)
+GET {{baseUrl}}/auth/sessions
+Authorization: Bearer {{ACCESS_TOKEN}}
+Cookie: sp_refresh={{REFRESH_TOKEN}}
+
+> {%
+    client.global.set("SESSION_ID", response.body.data.sessions[0].id);
+%}
+
+### Delete that session (expect 204)
+DELETE {{baseUrl}}/auth/sessions/{{SESSION_ID}}
+Authorization: Bearer {{ACCESS_TOKEN}}
+Cookie: sp_refresh={{REFRESH_TOKEN}}
+
+### Logout (expect 204, idempotent)
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+{
+    "refreshToken": "{{REFRESH_TOKEN}}"
+}
+
+### Refresh after logout (expect 401 INVALID_REFRESH_TOKEN)
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+    "refreshToken": "{{REFRESH_TOKEN}}"
+}
+
+### Log in again for logout-all (expect 200)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{ownerAEmail}}",
+    "password": "{{devPassword}}"
+}
+
+> {%
+    client.global.set("ACCESS_TOKEN", response.body.data.accessToken);
+    client.global.set("REFRESH_TOKEN", response.body.data.refreshToken);
+%}
+
+### Logout all sessions (expect 204)
+POST {{baseUrl}}/auth/logout-all
+Authorization: Bearer {{ACCESS_TOKEN}}
+
+### Refresh after logout-all (expect 401 INVALID_REFRESH_TOKEN)
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+    "refreshToken": "{{REFRESH_TOKEN}}"
+}

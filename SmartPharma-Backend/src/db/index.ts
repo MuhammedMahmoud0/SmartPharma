@@ -8,6 +8,8 @@ const pool = new Pool({
     connectionString: env.DATABASE_URL,
 });
 
+export { pool };
+
 const logger = env.NODE_ENV === "development";
 
 export const db = drizzle({

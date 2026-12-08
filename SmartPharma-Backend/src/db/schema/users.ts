@@ -13,7 +13,8 @@ export const users = pgTable("users", {
     firstName: varchar("first_name", { length: 100 }).notNull(),
     lastName: varchar("last_name", { length: 100 }).notNull(),
     email: varchar("email", { length: 255 }).notNull().unique(),
-    passwordHash: text("password_hash").notNull(),
+    // Nullable: OAuth-only accounts have no local password.
+    passwordHash: text("password_hash"),
     phone: varchar("phone", { length: 20 }),
     globalRole: globalRoleEnum("global_role").notNull().default("USER"),
     isEmailVerified: boolean("is_email_verified").notNull().default(false),

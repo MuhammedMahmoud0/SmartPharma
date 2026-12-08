@@ -18,7 +18,7 @@ export const httpLoggerOptions: Options = {
     },
     customProps: (req) => ({
         userId: req.user?.id,
-        tenantId: req.tenant?.id,
+        tenantId: req.tenant?.pharmacy.id,
     }),
 };
 

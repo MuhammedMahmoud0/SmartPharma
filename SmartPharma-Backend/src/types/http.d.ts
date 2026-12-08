@@ -1,17 +1,18 @@
 import "http";
+import type { AuthenticatedUser, TenantContext } from "./auth.types";
 
 declare module "http" {
     interface IncomingMessage {
-        user?: { id: string };
-        tenant?: { id: string };
+        user?: AuthenticatedUser;
+        tenant?: TenantContext;
     }
 }
 
 declare global {
     namespace Express {
         interface Request {
-            user?: { id: string };
-            tenant?: { id: string };
+            user?: AuthenticatedUser;
+            tenant?: TenantContext;
         }
     }
 }

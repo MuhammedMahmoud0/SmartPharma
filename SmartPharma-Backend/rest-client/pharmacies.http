@@ -1,0 +1,57 @@
+# Phase 1 — authenticate + tenant + requireGlobalRole checks.
+#
+# Mint the tokens first (one command per identity):
+#   pnpm exec tsx src/scripts/mint-dev-token.ts owner.a@smartpharma.dev
+#   pnpm exec tsx src/scripts/mint-dev-token.ts pharmacist.a@smartpharma.dev
+#   pnpm exec tsx src/scripts/mint-dev-token.ts pending.owner@smartpharma.dev
+#   pnpm exec tsx src/scripts/mint-dev-token.ts inactive.user@smartpharma.dev
+#
+# Put the tokens in http-client.private.env.json (gitignored):
+#   {
+#     "default": {
+#       "OWNER_A_TOKEN": "...",
+#       "PHARMACIST_A_TOKEN": "...",
+#       "PENDING_OWNER_TOKEN": "...",
+#       "INACTIVE_TOKEN": "..."
+#     }
+#   }
+#
+# Run from Neovim with Kulala.
+
+### Owner + ACTIVE Alpha pharmacy (expect 200)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Owner + Beta pharmacy, no membership (expect 403 TENANT_ACCESS_DENIED)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{betaPharmacyId}}
+
+### Pending owner + PENDING Gamma pharmacy (expect 403 PHARMACY_NOT_ACTIVE)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{PENDING_OWNER_TOKEN}}
+X-Pharmacy-Id: {{gammaPharmacyId}}
+
+### Pharmacist + SUSPENDED Beta membership (expect 403 MEMBERSHIP_NOT_ACTIVE)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{betaPharmacyId}}
+
+### Missing X-Pharmacy-Id (expect 400 TENANT_REQUIRED)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+
+### Invalid X-Pharmacy-Id (expect 400 INVALID_TENANT_HEADER)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: alpha
+
+### No access token (expect 401 UNAUTHORIZED)
+GET {{baseUrl}}/pharmacies/current
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Token for a deactivated account (expect 401 ACCOUNT_UNAVAILABLE)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{INACTIVE_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
