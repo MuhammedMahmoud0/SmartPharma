@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, ne } from "drizzle-orm";
 import { db } from "../../../db";
 import { refreshTokens } from "../../../db/schema";
 import type { Transaction } from "../../../db/types";
@@ -116,6 +116,26 @@ export async function revokeAllTokensForUser(userId: string, revokedAt: Date) {
             and(
                 eq(refreshTokens.userId, userId),
                 isNull(refreshTokens.revokedAt)
+            )
+        );
+}
+
+export async function revokeOtherUserTokens(
+    tx: Transaction,
+    userId: string,
+    keepTokenHash: string | null,
+    revokedAt: Date
+) {
+    await tx
+        .update(refreshTokens)
+        .set({ revokedAt })
+        .where(
+            and(
+                eq(refreshTokens.userId, userId),
+                isNull(refreshTokens.revokedAt),
+                keepTokenHash
+                    ? ne(refreshTokens.tokenHash, keepTokenHash)
+                    : undefined
             )
         );
 }

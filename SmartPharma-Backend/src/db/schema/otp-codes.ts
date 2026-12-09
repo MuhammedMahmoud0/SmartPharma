@@ -34,3 +34,6 @@ export const otpCodes = pgTable(
             .where(sql`consumed_at is null`),
     ]
 );
+
+export type OtpCode = typeof otpCodes.$inferSelect;
+export type NewOtpCode = typeof otpCodes.$inferInsert;

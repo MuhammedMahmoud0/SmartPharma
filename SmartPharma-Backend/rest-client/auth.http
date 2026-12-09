@@ -7,8 +7,13 @@
 # the flow is easy to test without a cookie jar. Production is cookie-only.
 # The httpOnly `sp_refresh` cookie is set by /auth/login and scoped to
 # /api/v1/auth.
+#
+# Every block opts out of Kulala's cookie jar: tokens are replayed explicitly
+# here, and the server reads the cookie before the body
+# (src/lib/refresh-cookie.ts), so a stale `sp_refresh` must never win.
 
 ### Register a new user (expect 201)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
@@ -21,6 +26,7 @@ Content-Type: application/json
 }
 
 ### Register an existing email (expect 409 EMAIL_ALREADY_EXISTS)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
@@ -32,6 +38,7 @@ Content-Type: application/json
 }
 
 ### Invalid register body (expect 400 VALIDATION_ERROR with details)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
@@ -44,6 +51,7 @@ Content-Type: application/json
 
 ### Login as owner A (expect 200)
 # @name login
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -58,10 +66,12 @@ Content-Type: application/json
 %}
 
 ### Me with the access token (expect 200, Alpha membership)
+# @no-cookie-jar
 GET {{baseUrl}}/auth/me
 Authorization: Bearer {{ACCESS_TOKEN}}
 
 ### Wrong password (expect 401 INVALID_CREDENTIALS)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -71,6 +81,7 @@ Content-Type: application/json
 }
 
 ### Unknown email (expect 401 INVALID_CREDENTIALS)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -80,6 +91,7 @@ Content-Type: application/json
 }
 
 ### Deactivated account (expect 401 INVALID_CREDENTIALS)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -88,7 +100,8 @@ Content-Type: application/json
     "password": "{{devPassword}}"
 }
 
-### Unverified account, flag is false until Phase 3 (expect 200)
+### Unverified account (403 EMAIL_NOT_VERIFIED when REQUIRE_EMAIL_VERIFICATION=true, 200 when false)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -98,6 +111,7 @@ Content-Type: application/json
 }
 
 ### Me without a token (expect 401 UNAUTHORIZED)
+# @no-cookie-jar
 GET {{baseUrl}}/auth/me
 
 
@@ -139,6 +153,7 @@ Content-Type: application/json
 
 ### Log in again after family revocation (expect 200)
 # @name loginForSessions
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -153,6 +168,7 @@ Content-Type: application/json
 %}
 
 ### List sessions (expect 200, isCurrent true for this one)
+# @no-cookie-jar
 GET {{baseUrl}}/auth/sessions
 Authorization: Bearer {{ACCESS_TOKEN}}
 Cookie: sp_refresh={{REFRESH_TOKEN}}
@@ -162,11 +178,13 @@ Cookie: sp_refresh={{REFRESH_TOKEN}}
 %}
 
 ### Delete that session (expect 204)
+# @no-cookie-jar
 DELETE {{baseUrl}}/auth/sessions/{{SESSION_ID}}
 Authorization: Bearer {{ACCESS_TOKEN}}
 Cookie: sp_refresh={{REFRESH_TOKEN}}
 
 ### Logout (expect 204, idempotent)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/logout
 Content-Type: application/json
 
@@ -175,6 +193,7 @@ Content-Type: application/json
 }
 
 ### Refresh after logout (expect 401 INVALID_REFRESH_TOKEN)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/refresh
 Content-Type: application/json
 
@@ -183,6 +202,7 @@ Content-Type: application/json
 }
 
 ### Log in again for logout-all (expect 200)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -197,10 +217,12 @@ Content-Type: application/json
 %}
 
 ### Logout all sessions (expect 204)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/logout-all
 Authorization: Bearer {{ACCESS_TOKEN}}
 
 ### Refresh after logout-all (expect 401 INVALID_REFRESH_TOKEN)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/refresh
 Content-Type: application/json
 

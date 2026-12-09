@@ -10,10 +10,11 @@ import {
 import type { UserMembership } from "./auth.types";
 
 export async function findUserByEmail(email: string) {
+    const normalizedEmail = email.trim().toLowerCase();
     const [user] = await db
         .select()
         .from(users)
-        .where(eq(users.email, email))
+        .where(eq(users.email, normalizedEmail))
         .limit(1);
 
     return user;
@@ -33,6 +34,24 @@ export async function findUserByIdInTx(tx: Transaction, userId: string) {
         .limit(1);
 
     return user;
+}
+
+export async function findUserById(userId: string) {
+    const [user] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+    return user;
+}
+
+export async function lockUserInTx(tx: Transaction, userId: string) {
+    await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for("update");
 }
 
 export async function findMembershipsForUser(

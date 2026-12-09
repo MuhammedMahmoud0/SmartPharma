@@ -11,10 +11,22 @@ import { hashRefreshToken } from "../../lib/refresh-token";
 import { getValidatedBody, getValidatedParams } from "../../middlewares";
 import { getUserMemberships, loginUser, registerUser } from "./auth.service";
 import type {
+    ChangePasswordInput,
+    ForgotPasswordInput,
     LoginInput,
     RegisterInput,
+    ResendEmailInput,
+    ResetPasswordInput,
     SessionParams,
+    VerifyEmailInput,
 } from "./auth.validation";
+import {
+    changePasswordForUser,
+    requestPasswordReset,
+    resendVerificationEmail,
+    resetPasswordWithOtp,
+    verifyEmailAddress,
+} from "./otp/otp.service";
 import {
     listUserSessions,
     revokeAllSessionsForUser,
@@ -129,6 +141,78 @@ export const deleteSession = async (req: Request, res: Response) => {
     if (currentToken && hashRefreshToken(currentToken) === revoked.tokenHash) {
         clearRefreshCookie(res);
     }
+
+    res.status(204).send();
+};
+
+export const verifyEmail = async (req: Request, res: Response) => {
+    const { email, code } = getValidatedBody<VerifyEmailInput>(res);
+
+    const user = await verifyEmailAddress(email, code, {
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+    });
+
+    res.status(200).json({
+        status: "success",
+        data: { user },
+    });
+};
+
+export const resendEmail = async (req: Request, res: Response) => {
+    const { email } = getValidatedBody<ResendEmailInput>(res);
+
+    await resendVerificationEmail(email);
+
+    res.status(202).json({
+        status: "success",
+        message: "If the account needs verification, a new code has been sent.",
+    });
+};
+
+export const forgotPassword = async (req: Request, res: Response) => {
+    const { email } = getValidatedBody<ForgotPasswordInput>(res);
+
+    await requestPasswordReset(email);
+
+    res.status(202).json({
+        status: "success",
+        message: "If the account exists, a password reset code has been sent.",
+    });
+};
+
+export const resetPassword = async (req: Request, res: Response) => {
+    const { email, code, password } = getValidatedBody<ResetPasswordInput>(res);
+
+    await resetPasswordWithOtp(email, code, password, {
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+    });
+
+    clearRefreshCookie(res);
+
+    res.status(200).json({
+        status: "success",
+        message: "Password updated.",
+    });
+};
+
+export const changePassword = async (req: Request, res: Response) => {
+    const user = getAuthUser(req);
+    const { currentPassword, newPassword } =
+        getValidatedBody<ChangePasswordInput>(res);
+    const currentToken = getRefreshTokenFromRequest(req);
+
+    await changePasswordForUser(
+        user.id,
+        currentPassword,
+        newPassword,
+        currentToken,
+        {
+            ipAddress: req.ip,
+            userAgent: req.get("user-agent"),
+        }
+    );
 
     res.status(204).send();
 };

@@ -4,6 +4,9 @@ import type {
     PharmacyStatus,
     SafeUser,
 } from "../../types/auth.types";
+import type { OtpCode } from "../../db/schema/otp-codes";
+
+export type OtpPurpose = OtpCode["purpose"];
 
 export interface AuthRequestMeta {
     ipAddress?: string;

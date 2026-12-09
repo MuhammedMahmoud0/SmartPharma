@@ -20,6 +20,7 @@ import type {
     UserMembership,
 } from "./auth.types";
 import type { LoginInput, RegisterInput } from "./auth.validation";
+import { requestEmailVerification } from "./otp/otp.service";
 import { issueTokenPair } from "./token/token.service";
 
 /**
@@ -53,6 +54,15 @@ export async function registerUser(input: RegisterInput): Promise<SafeUser> {
 
         if (!user) {
             throw new Error("User insert returned no row");
+        }
+
+        try {
+            await requestEmailVerification(user);
+        } catch (error) {
+            logger.error(
+                { userId: user.id, error },
+                "auth.register.verification_email_failed"
+            );
         }
 
         return toSafeUser(user);
