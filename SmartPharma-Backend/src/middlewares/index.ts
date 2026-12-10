@@ -10,3 +10,5 @@ export {
     getValidatedQuery,
     getValidatedParams,
 } from "./validation.middleware";
+export { requireTrustedOrigin } from "./origin.middleware";
+export { rateLimit } from "./rate-limit.middleware";

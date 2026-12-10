@@ -19,3 +19,7 @@ if (!databaseName.endsWith("_test")) {
 process.env.DATABASE_URL = testDatabaseUrl;
 process.env.NODE_ENV = "test";
 process.env.REQUIRE_EMAIL_VERIFICATION = "false";
+process.env.RATE_LIMIT_ENABLED = "false";
+process.env.CORS_ORIGINS = "http://allowed.test";
+process.env.TRUST_PROXY = "0";
+delete process.env.REDIS_URL;

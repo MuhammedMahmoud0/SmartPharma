@@ -4,6 +4,7 @@ import { z } from "zod";
 const DEV_ACCESS_TOKEN_SECRET =
     "dev-only-access-token-secret-do-not-use-in-production";
 const DEV_OTP_HMAC_SECRET = "dev-only-otp-hmac-secret-do-not-use-in-production";
+const DEV_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
 
 const isProduction = process.env.NODE_ENV === "production";
 
@@ -70,6 +71,42 @@ const envSchema = z
             .max(3600)
             .default(60),
         APP_URL: z.url().default("http://localhost:3000"),
+        RATE_LIMIT_ENABLED: booleanString(true),
+        RATE_LIMIT_BLOCK_SECONDS: z.coerce
+            .number()
+            .int()
+            .min(10)
+            .max(86400)
+            .default(3600),
+        REDIS_URL: z.preprocess(
+            (value) =>
+                typeof value === "string" && value.trim() === ""
+                    ? undefined
+                    : value,
+            z
+                .string()
+                .regex(
+                    /^rediss?:\/\//,
+                    "REDIS_URL must start with redis:// or rediss://"
+                )
+                .optional()
+        ),
+        CORS_ORIGINS: z
+            .string()
+            .optional()
+            .transform((value) => {
+                const origins = (value ?? "")
+                    .split(",")
+                    .map((origin) => origin.trim())
+                    .filter((origin) => origin.length > 0);
+
+                if (origins.length > 0) {
+                    return origins;
+                }
+
+                return isProduction ? [] : DEV_CORS_ORIGINS;
+            }),
+        TRUST_PROXY: z.coerce.number().int().min(0).default(0),
     })
     .superRefine((data, ctx) => {
         if (data.NODE_ENV === "production" && data.MAIL_DRIVER === "console") {
@@ -85,6 +122,28 @@ const envSchema = z
                 code: "custom",
                 path: ["SMTP_HOST"],
                 message: "SMTP_HOST is required when MAIL_DRIVER=smtp",
+            });
+        }
+
+        if (
+            data.NODE_ENV === "production" &&
+            data.RATE_LIMIT_ENABLED &&
+            !data.REDIS_URL
+        ) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["REDIS_URL"],
+                message:
+                    "REDIS_URL is required in production when rate limiting is enabled",
+            });
+        }
+
+        if (data.NODE_ENV === "production" && data.CORS_ORIGINS.length === 0) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["CORS_ORIGINS"],
+                message:
+                    "CORS_ORIGINS must list at least one origin in production",
             });
         }
     });

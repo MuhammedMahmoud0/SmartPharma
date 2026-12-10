@@ -1,0 +1,127 @@
+# Phase 4 — rate limiting, CORS, origin checks
+#
+# With the default in-memory store, restart the dev server to clear the
+# login block. Login blocks last RATE_LIMIT_BLOCK_SECONDS (default 1 hour).
+# Use a fresh email if you re-run the 429 block before it expires.
+
+### 1. Wrong password (expect 401 INVALID_CREDENTIALS)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+### 2. Wrong password again (expect 401)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+### 3. Wrong password again (expect 401)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+### 4. Wrong password again (expect 401)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+### 5. Wrong password again (expect 401)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+### 6. Sixth attempt (expect 429 RATE_LIMITED with Retry-After)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+### 7. Seventh attempt is still blocked (expect 429)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "rate.limit@smartpharma.dev",
+    "password": "WrongPass123!"
+}
+
+# CORS
+#
+# .http clients do not enforce CORS; inspect the response headers.
+# Allowlisted origins come from CORS_ORIGINS or the Vite dev defaults.
+
+### 8. Allowed preflight (expect 204/200 + Access-Control-Allow-Origin)
+OPTIONS {{baseUrl}}/auth/login
+Origin: http://localhost:5173
+Access-Control-Request-Method: POST
+Access-Control-Request-Headers: content-type,authorization,x-pharmacy-id
+
+### 9. Disallowed preflight (expect no Access-Control-Allow-Origin)
+OPTIONS {{baseUrl}}/auth/login
+Origin: http://evil.test
+Access-Control-Request-Method: POST
+
+# Cookie-auth origin check
+#
+# Missing Origin is allowed for CLI/.http clients. A browser Origin that is
+# not allowlisted is rejected before the token is read.
+
+### 10. Untrusted origin on refresh (expect 403 UNTRUSTED_ORIGIN)
+POST {{baseUrl}}/auth/refresh
+Origin: http://evil.test
+Content-Type: application/json
+
+{
+    "refreshToken": "rt_not-a-real-token"
+}
+
+### 11. Trusted origin on refresh (expect 401 INVALID_REFRESH_TOKEN)
+POST {{baseUrl}}/auth/refresh
+Origin: http://localhost:5173
+Content-Type: application/json
+
+{
+    "refreshToken": "rt_not-a-real-token"
+}
+
+# Tenant isolation is unchanged by the hardening
+
+### 12. Login owner A (expect 200)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "{{ownerAEmail}}",
+    "password": "{{devPassword}}"
+}
+
+> {%
+    client.global.set("ACCESS_TOKEN", response.body.data.accessToken);
+%}
+
+### 13. Owner A with a pharmacy they do not belong to (expect 403 TENANT_ACCESS_DENIED)
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{ACCESS_TOKEN}}
+X-Pharmacy-Id: {{gammaPharmacyId}}
