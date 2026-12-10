@@ -38,8 +38,9 @@ export function rateLimit(
                 return;
             }
 
-            // Not a rate-limit rejection (for example a Redis failure):
-            // let the error middleware handle it instead of allowing.
+            // Redis outages are handled by the insurance limiter. Any error
+            // reaching here is unexpected, so let the error middleware handle
+            // it instead of allowing the request.
             next(error);
         }
     };

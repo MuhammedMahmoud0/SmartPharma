@@ -1,8 +1,11 @@
 # Phase 4 — rate limiting, CORS, origin checks
 #
-# With the default in-memory store, restart the dev server to clear the
-# login block. Login blocks last RATE_LIMIT_BLOCK_SECONDS (default 1 hour).
-# Use a fresh email if you re-run the 429 block before it expires.
+# Without REDIS_URL, rate limiting uses a per-process in-memory store; restart
+# the dev server to clear the login block. If REDIS_URL is set but Redis is
+# unavailable, rate limiting falls back to a per-process in-memory insurance
+# limiter until Redis reconnects. Login blocks last RATE_LIMIT_BLOCK_SECONDS
+# (default 1 hour); use a fresh email if you re-run the 429 block before it
+# expires.
 
 ### 1. Wrong password (expect 401 INVALID_CREDENTIALS)
 POST {{baseUrl}}/auth/login
@@ -89,6 +92,7 @@ Access-Control-Request-Method: POST
 # not allowlisted is rejected before the token is read.
 
 ### 10. Untrusted origin on refresh (expect 403 UNTRUSTED_ORIGIN)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/refresh
 Origin: http://evil.test
 Content-Type: application/json
@@ -98,6 +102,7 @@ Content-Type: application/json
 }
 
 ### 11. Trusted origin on refresh (expect 401 INVALID_REFRESH_TOKEN)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/refresh
 Origin: http://localhost:5173
 Content-Type: application/json
@@ -109,6 +114,7 @@ Content-Type: application/json
 # Tenant isolation is unchanged by the hardening
 
 ### 12. Login owner A (expect 200)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 

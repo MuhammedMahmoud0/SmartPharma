@@ -103,6 +103,16 @@ rules (`~/.config/opencode/AGENTS.md`) still apply on top.
 - No test runner, test files, lint script, or CI workflows exist; `pnpm check`
   is the only static check.
 
+### `.http` collections (Kulala)
+
+- Add `# @no-cookie-jar` to every auth/security request that either sets a
+  refresh cookie (login) or must not read a stored one (refresh, logout,
+  change-password, logout-all, session revoke), and to any block that replays
+  an explicit token or asserts a 401/403.
+- The server reads `sp_refresh` from the cookie before the body
+  (`src/lib/refresh-cookie.ts`), so a stale jar turns expected 401s into 200s.
+- Omit it only when the test is specifically about cookie behavior.
+
 ## Anti-rationalization
 
 These thoughts are wrong: "this is too small for a skill", "I can implement it

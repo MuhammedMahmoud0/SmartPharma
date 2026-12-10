@@ -18,7 +18,11 @@ export function createRateLimiter(
     const redis = getRedisClient();
 
     if (redis) {
-        return new RateLimiterRedis({ storeClient: redis, ...options });
+        return new RateLimiterRedis({
+            storeClient: redis,
+            ...options,
+            insuranceLimiter: new RateLimiterMemory(options),
+        });
     }
 
     if (!warnedAboutMemoryStore && env.NODE_ENV === "development") {
