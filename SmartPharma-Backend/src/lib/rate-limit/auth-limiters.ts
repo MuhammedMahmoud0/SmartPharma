@@ -52,6 +52,12 @@ const resetPasswordLimiter = createRateLimiter({
     duration: 60,
 });
 
+const googleLimiter = createRateLimiter({
+    keyPrefix: "rl:google:ip",
+    points: 10,
+    duration: 60,
+});
+
 export const loginRateLimit = rateLimit(loginIpEmailLimiter, emailIpKey);
 export const loginIpRateLimit = rateLimit(loginIpLimiter, ipKey);
 export const registerRateLimit = rateLimit(registerLimiter, ipKey);
@@ -63,3 +69,4 @@ export const forgotPasswordRateLimit = rateLimit(
     emailIpKey
 );
 export const resetPasswordRateLimit = rateLimit(resetPasswordLimiter, ipKey);
+export const googleRateLimit = rateLimit(googleLimiter, ipKey);

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
     forgotPasswordRateLimit,
+    googleRateLimit,
     loginIpRateLimit,
     loginRateLimit,
     otpResendRateLimit,
@@ -18,6 +19,8 @@ import {
     changePassword,
     deleteSession,
     forgotPassword,
+    googleSignIn,
+    linkGoogle,
     login,
     logout,
     logoutAll,
@@ -27,11 +30,13 @@ import {
     resendEmail,
     resetPassword,
     sessions,
+    unlinkGoogle,
     verifyEmail,
 } from "./auth.controller";
 import {
     changePasswordSchema,
     forgotPasswordSchema,
+    googleSignInSchema,
     loginSchema,
     logoutSchema,
     refreshSchema,
@@ -51,6 +56,28 @@ router.post(
     validate(loginSchema),
     loginRateLimit,
     login
+);
+router.post(
+    "/google",
+    requireTrustedOrigin,
+    googleRateLimit,
+    validate(googleSignInSchema),
+    googleSignIn
+);
+router.post(
+    "/google/link",
+    requireTrustedOrigin,
+    authenticate,
+    googleRateLimit,
+    validate(googleSignInSchema),
+    linkGoogle
+);
+router.delete(
+    "/google",
+    requireTrustedOrigin,
+    authenticate,
+    googleRateLimit,
+    unlinkGoogle
 );
 router.post(
     "/refresh",

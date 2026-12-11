@@ -42,8 +42,8 @@ export class ForbiddenError extends CustomError {
 }
 
 export class NotFoundError extends CustomError {
-    constructor(message = "Resource not found") {
-        super(message, 404, { code: "NOT_FOUND" });
+    constructor(message = "Resource not found", code = "NOT_FOUND") {
+        super(message, 404, { code });
     }
 }
 
@@ -63,5 +63,11 @@ export class TooManyRequestsError extends CustomError {
             code,
             headers: { "Retry-After": String(retryAfterSeconds) },
         });
+    }
+}
+
+export class ServiceUnavailableError extends CustomError {
+    constructor(message = "Service unavailable", code = "SERVICE_UNAVAILABLE") {
+        super(message, 503, { code });
     }
 }

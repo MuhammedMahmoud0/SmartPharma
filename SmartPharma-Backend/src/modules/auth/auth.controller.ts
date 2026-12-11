@@ -10,9 +10,11 @@ import {
 import { hashRefreshToken } from "../../lib/refresh-token";
 import { getValidatedBody, getValidatedParams } from "../../middlewares";
 import { getUserMemberships, loginUser, registerUser } from "./auth.service";
+import type { AuthSessionResult } from "./auth.types";
 import type {
     ChangePasswordInput,
     ForgotPasswordInput,
+    GoogleSignInInput,
     LoginInput,
     RegisterInput,
     ResendEmailInput,
@@ -28,12 +30,33 @@ import {
     verifyEmailAddress,
 } from "./otp/otp.service";
 import {
+    linkGoogleAccount,
+    signInWithGoogle,
+    unlinkGoogleAccount,
+} from "./google.service";
+import {
     listUserSessions,
     revokeAllSessionsForUser,
     revokeRefreshTokenByRawToken,
     revokeUserSession,
     rotateRefreshToken,
 } from "./token/token.service";
+
+function sendSession(res: Response, result: AuthSessionResult): void {
+    setRefreshCookie(res, result.refreshToken);
+
+    res.status(200).json({
+        status: "success",
+        data: {
+            accessToken: result.accessToken,
+            user: result.user,
+            // Testing convenience only; production is cookie-only (D3).
+            ...(env.NODE_ENV !== "production"
+                ? { refreshToken: result.refreshToken }
+                : {}),
+        },
+    });
+}
 
 export const register = async (_req: Request, res: Response) => {
     const input = getValidatedBody<RegisterInput>(res);
@@ -53,19 +76,44 @@ export const login = async (req: Request, res: Response) => {
         userAgent: req.get("user-agent"),
     });
 
-    setRefreshCookie(res, result.refreshToken);
+    sendSession(res, result);
+};
+
+export const googleSignIn = async (req: Request, res: Response) => {
+    const { idToken } = getValidatedBody<GoogleSignInInput>(res);
+
+    const result = await signInWithGoogle(idToken, {
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+    });
+
+    sendSession(res, result);
+};
+
+export const linkGoogle = async (req: Request, res: Response) => {
+    const user = getAuthUser(req);
+    const { idToken } = getValidatedBody<GoogleSignInInput>(res);
+
+    const linked = await linkGoogleAccount(user.id, idToken, {
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+    });
 
     res.status(200).json({
         status: "success",
-        data: {
-            accessToken: result.accessToken,
-            user: result.user,
-            // Testing convenience only; production is cookie-only (D3).
-            ...(env.NODE_ENV !== "production"
-                ? { refreshToken: result.refreshToken }
-                : {}),
-        },
+        data: { user: linked },
     });
+};
+
+export const unlinkGoogle = async (req: Request, res: Response) => {
+    const user = getAuthUser(req);
+
+    await unlinkGoogleAccount(user.id, {
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+    });
+
+    res.status(204).send();
 };
 
 export const refresh = async (req: Request, res: Response) => {
@@ -83,18 +131,7 @@ export const refresh = async (req: Request, res: Response) => {
         userAgent: req.get("user-agent"),
     });
 
-    setRefreshCookie(res, result.refreshToken);
-
-    res.status(200).json({
-        status: "success",
-        data: {
-            accessToken: result.accessToken,
-            user: result.user,
-            ...(env.NODE_ENV !== "production"
-                ? { refreshToken: result.refreshToken }
-                : {}),
-        },
-    });
+    sendSession(res, result);
 };
 
 export const logout = async (req: Request, res: Response) => {

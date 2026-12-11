@@ -8,6 +8,7 @@
 # expires.
 
 ### 1. Wrong password (expect 401 INVALID_CREDENTIALS)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -17,6 +18,7 @@ Content-Type: application/json
 }
 
 ### 2. Wrong password again (expect 401)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -26,6 +28,7 @@ Content-Type: application/json
 }
 
 ### 3. Wrong password again (expect 401)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -35,6 +38,7 @@ Content-Type: application/json
 }
 
 ### 4. Wrong password again (expect 401)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -44,6 +48,7 @@ Content-Type: application/json
 }
 
 ### 5. Wrong password again (expect 401)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -53,6 +58,7 @@ Content-Type: application/json
 }
 
 ### 6. Sixth attempt (expect 429 RATE_LIMITED with Retry-After)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
@@ -62,6 +68,7 @@ Content-Type: application/json
 }
 
 ### 7. Seventh attempt is still blocked (expect 429)
+# @no-cookie-jar
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 

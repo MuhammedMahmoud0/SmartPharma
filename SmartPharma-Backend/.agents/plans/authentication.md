@@ -1,11 +1,12 @@
 # SmartPharma — Authentication & Authorization Plan
 
-Status: **approved — Phase 1 implemented, awaiting review**
+Status: **approved — Phases 1–5 implemented; Phase 5 awaiting review**
 Scope: Phases 1–6 (Phase 7 proposed separately)
-Last updated: 2026-12-03
+Last updated: 2026-12-10
 
-Approved on 2026-12-03. The decisions are recorded at the top of section 9.
-Phase 1 is implemented and awaiting review; no later phase starts until then.
+Approved on 2026-12-03. Decisions are recorded at the top of section 9.
+Phases 1–4 are implemented, tested, and reviewed. Phase 5 is implemented,
+tested, and awaiting review.
 
 ---
 
@@ -220,7 +221,7 @@ export const otpCodes = pgTable(
         uniqueIndex("otp_codes_active_uq")
             .on(t.userId, t.purpose)
             .where(sql`${t.consumedAt} is null`),
-    ],
+    ]
 );
 ```
 
@@ -251,10 +252,10 @@ export const oauthAccounts = pgTable(
     (t) => [
         unique("oauth_accounts_provider_account_uq").on(
             t.provider,
-            t.providerAccountId,
+            t.providerAccountId
         ),
         unique("oauth_accounts_user_provider_uq").on(t.userId, t.provider),
-    ],
+    ]
 );
 ```
 
@@ -302,7 +303,7 @@ export const auditLogs = pgTable(
         index("audit_logs_actor_idx").on(t.actorUserId, t.createdAt),
         index("audit_logs_pharmacy_idx").on(t.pharmacyId, t.createdAt),
         index("audit_logs_action_idx").on(t.action),
-    ],
+    ]
 );
 ```
 
@@ -343,12 +344,12 @@ Not in this plan unless approved.
   payload-tampering surface. (If a JWT refresh token is wanted, it changes
   `lib/refresh-token.ts` only.)
 - **Rotation** (single DB transaction, `SELECT … FOR UPDATE` on the token row):
-  1. no row → 401
-  2. row `revoked_at IS NOT NULL` → **reuse detected** → revoke all active
-     tokens for that user + audit + 401
-  3. expired → 401
-  4. else insert new token, set old `revoked_at` + `replaced_by_token_id`,
-     return new pair.
+    1. no row → 401
+    2. row `revoked_at IS NOT NULL` → **reuse detected** → revoke all active
+       tokens for that user + audit + 401
+    3. expired → 401
+    4. else insert new token, set old `revoked_at` + `replaced_by_token_id`,
+       return new pair.
 - Note: a legitimate double-refresh (frontend retry) looks like reuse and logs
   the user out everywhere. Two mitigations: frontend single-flight refresh, and
   optionally a 10s grace window. Recommendation is to ship the strict rule as
@@ -437,7 +438,7 @@ previous code deleted on new issue, email sent **after** commit.
 
 ## 6. Phase plan
 
-### Phase 1 — Foundation, schema, middlewares
+### Phase 1 — Foundation, schema, middlewares — **done**
 
 **Files**
 
@@ -454,10 +455,10 @@ previous code deleted on new issue, email sent **after** commit.
 
 **Endpoints**
 
-| Method | Path                                    | Chain                                        |
-| ------ | --------------------------------------- | -------------------------------------------- |
-| GET    | `/api/v1/pharmacies/current`            | authenticate → tenant                        |
-| GET    | `/api/v1/admin/ping`                    | authenticate → requireGlobalRole("SUPER_ADMIN") |
+| Method | Path                         | Chain                                           |
+| ------ | ---------------------------- | ----------------------------------------------- |
+| GET    | `/api/v1/pharmacies/current` | authenticate → tenant                           |
+| GET    | `/api/v1/admin/ping`         | authenticate → requireGlobalRole("SUPER_ADMIN") |
 
 **Test without Phase 2:** seed fixtures +
 `pnpm exec tsx src/scripts/mint-dev-token.ts owner.a@example.com` (refuses in
@@ -472,15 +473,15 @@ production), then run `admin.http` / `pharmacies.http`:
 
 ---
 
-### Phase 2 — Core auth (split into 2A / 2B)
+### Phase 2 — Core auth (split into 2A / 2B) — **done**
 
 **2A — identity**
 
-| Method | Path                       | Notes                                              |
-| ------ | -------------------------- | -------------------------------------------------- |
-| POST   | `/api/v1/auth/register`    | 201, user only; no tokens until verified           |
-| POST   | `/api/v1/auth/login`       | 200 + access token + refresh cookie                |
-| GET    | `/api/v1/auth/me`          | user + memberships (pharmacy id, name, slug, role/status) |
+| Method | Path                    | Notes                                                     |
+| ------ | ----------------------- | --------------------------------------------------------- |
+| POST   | `/api/v1/auth/register` | 201, user only; no tokens until verified                  |
+| POST   | `/api/v1/auth/login`    | 200 + access token + refresh cookie                       |
+| GET    | `/api/v1/auth/me`       | user + memberships (pharmacy id, name, slug, role/status) |
 
 Files: fill
 `modules/auth/{auth.routes,auth.controller,auth.service,auth.repository,auth.validation,auth.types,index}.ts`,
@@ -494,13 +495,13 @@ Phase 2 users can still log in until Phase 3.
 
 **2B — sessions**
 
-| Method | Path                              | Notes                      |
-| ------ | --------------------------------- | -------------------------- |
-| POST   | `/api/v1/auth/refresh`            | rotation + reuse detection |
-| POST   | `/api/v1/auth/logout`             | idempotent, cookie-based, 204 |
-| POST   | `/api/v1/auth/logout-all`         | authenticate, revoke all   |
-| GET    | `/api/v1/auth/sessions`           | device list                |
-| DELETE | `/api/v1/auth/sessions/:id`       | own session only           |
+| Method | Path                        | Notes                         |
+| ------ | --------------------------- | ----------------------------- |
+| POST   | `/api/v1/auth/refresh`      | rotation + reuse detection    |
+| POST   | `/api/v1/auth/logout`       | idempotent, cookie-based, 204 |
+| POST   | `/api/v1/auth/logout-all`   | authenticate, revoke all      |
+| GET    | `/api/v1/auth/sessions`     | device list                   |
+| DELETE | `/api/v1/auth/sessions/:id` | own session only              |
 
 **Testing (`auth.http`)**: register → login (post-request script stores
 `ACCESS_TOKEN`) → me. Capture refresh token from `Set-Cookie`; refresh twice;
@@ -509,7 +510,7 @@ Logout → refresh fails.
 
 ---
 
-### Phase 3 — Email OTP
+### Phase 3 — Email OTP — **done**
 
 **Files:** `config/mail.ts`, `lib/{mailer,email-templates,otp}.ts`,
 `modules/auth/{otp.service,otp.repository}.ts`, route/controller/validation
@@ -517,13 +518,13 @@ additions, env mail + OTP vars.
 
 **Endpoints**
 
-| Method | Path                              | Notes                                           |
-| ------ | --------------------------------- | ----------------------------------------------- |
-| POST   | `/api/v1/auth/email/verify`       | `{ email, code }`                               |
-| POST   | `/api/v1/auth/email/resend`       | 202, generic, 60s cooldown                      |
-| POST   | `/api/v1/auth/password/forgot`    | 202 always, no enumeration                      |
-| POST   | `/api/v1/auth/password/reset`     | `{ email, code, password }`, revokes all sessions |
-| POST   | `/api/v1/auth/password/change`    | authenticated, current + new, revoke other sessions |
+| Method | Path                           | Notes                                               |
+| ------ | ------------------------------ | --------------------------------------------------- |
+| POST   | `/api/v1/auth/email/verify`    | `{ email, code }`                                   |
+| POST   | `/api/v1/auth/email/resend`    | 202, generic, 60s cooldown                          |
+| POST   | `/api/v1/auth/password/forgot` | 202 always, no enumeration                          |
+| POST   | `/api/v1/auth/password/reset`  | `{ email, code, password }`, revokes all sessions   |
+| POST   | `/api/v1/auth/password/change` | authenticated, current + new, revoke other sessions |
 
 Register now creates + sends `EMAIL_VERIFICATION`; login enforces verification
 when the flag is on. `MAIL_DRIVER=console` in dev so the `.http` flow is
@@ -536,54 +537,110 @@ attempts-exceeded; expired code → `OTP_EXPIRED`; resend within 60s → 429.
 
 ---
 
-### Phase 4 — Rate limiting & hardening
+### Phase 4 — Rate limiting & hardening — **done**
 
 - `ioredis` + `rate-limiter-flexible` (recommended; Redis fits, is atomic, has
   native TTL + `blockDuration`, and will be reused later). Abstraction in
   `lib/rate-limit/` so tests can use the memory store.
-- Limits: `login` 5/min keyed `ip+email` → 1h block, plus `ip`-only 20/min to
-  stop spraying; `register` 5/min per IP; `otp request` 5/min per email + IP;
-  `otp verify` 10/min per IP (per-code 5-attempt cap already in DB);
-  `forgot/reset` 5/min; `refresh` 30/min per IP. All 429s carry `Retry-After`
-  and `RATE_LIMITED`.
-- Block duration env-configurable (`RATE_LIMIT_BLOCK_SECONDS`, shorter in dev).
+- Limits: `login` 5/min keyed `ip+email` → 1h block, plus `ip`-only 20/min →
+  1h block to stop spraying; `register` 5/min per IP; `otp resend`/`forgot`
+  5/min keyed `ip+email`; `otp verify` 10/min per IP (per-code 5-attempt cap
+  already in DB); `reset` 5/min per IP; `refresh` 30/min per IP. All 429s carry
+  `Retry-After` and `RATE_LIMITED`.
+- Redis store with a per-process `RateLimiterMemory` insurance limiter. The
+  client fails fast (`enableOfflineQueue: false`,
+  `maxRetriesPerRequest: 1`) but keeps reconnecting; one warning is logged per
+  outage, and a recovery message is logged when Redis is ready again.
+- Block duration env-configurable (`RATE_LIMIT_BLOCK_SECONDS`).
 - `helmet`, `compression`, `app.disable("x-powered-by")`, `trust proxy` from
   env (critical for correct `req.ip`), JSON 100kb limit, CORS allowlist from
-  `CORS_ORIGINS` with `credentials: true` + `X-Pharmacy-Id` allowed, `Origin`
-  check on cookie-auth endpoints (refresh/logout), cookie flags from env.
+  `CORS_ORIGINS` with `credentials: true`, `X-Pharmacy-Id` allowed and
+  `Retry-After` exposed. `Origin` checks cover refresh, logout, logout-all,
+  password reset/change, and session revoke; link/unlink Google also use it.
 - Pino redaction for `authorization`, `cookie`, `set-cookie`, password/code
-  fields. Audit events wired for login success/failure, reuse detection,
-  password reset, verification.
-- **Testing (`rate-limit.http`)**: 6 logins → 6th is 429 with `Retry-After`;
-  wrong `X-Pharmacy-Id` still 403; browser preflight from a non-allowlisted
-  origin fails.
+  fields. Audit events cover refresh reuse detection, password reset/change,
+  email verification, and Google link/signup/unlink. Login success/failure is
+  never written to `audit_logs`; failures are logger-only.
+- **Testing**: Vitest + Supertest cover the 429/Retry-After path, CORS,
+  cookie-endpoint origin checks, and Redis outage insurance fallback.
+  `rate-limit.http` keeps the manual 6-login, preflight, origin, and tenant
+  checks.
 
 ---
 
 ### Phase 5 — Google sign-in
 
-- Flow recommendation: **frontend Google Identity Services gets an ID token →
+Status: **implemented (2026-12-10), awaiting review**.
+
+- Flow: **frontend Google Identity Services gets an ID token →
   `POST /auth/google` → backend verifies it** with `google-auth-library`
-  (`audience = GOOGLE_CLIENT_ID`, checks `iss`, `exp`, `email_verified`). This
-  avoids redirect/state/PKCE plumbing and works for web + future mobile.
-  Authorization Code + PKCE is the right choice only if Google API
-  scopes/refresh tokens or a server-rendered callback are needed — not needed
-  for sign-in.
-- Linking rules (stricter than the minimum, deliberately):
-  1. `email_verified !== true` from Google → reject.
-  2. Existing `oauth_accounts(provider, sub)` → log that user in.
-  3. Email matches a local user **and that local user is already verified** →
-     link + log in.
-  4. Email matches an **unverified** local user → **do not auto-link**
-     (pre-hijacking defense); return 409 `GOOGLE_ACCOUNT_CONFLICT`.
-  5. No match → create user (`password_hash = NULL`) + oauth row in one
-     transaction.
-- Endpoints: `POST /api/v1/auth/google`,
-  `POST /api/v1/auth/google/link` (authenticated),
-  `DELETE /api/v1/auth/google` (refuse if it's the only credential).
-- **Testing**: real ID token via Google OAuth Playground / frontend into
-  `http-client.private.env.json`; plus a mocked `verifyIdToken` if Vitest is
-  added.
+  (`audience = GOOGLE_CLIENT_ID`, checks `iss`, `exp`, `email_verified`). No
+  Google access/refresh tokens are stored. Authorization Code + PKCE is not
+  needed for sign-in.
+- `GOOGLE_CLIENT_ID` is optional so the API still boots without Google. When it
+  is missing, the Google endpoints return 503 `GOOGLE_NOT_CONFIGURED`.
+  `GOOGLE_CLIENT_SECRET` is not needed for the ID-token flow.
+- Sign-in rules (stricter than the minimum, deliberately):
+    1. Invalid/expired/wrong-audience token → 401 `GOOGLE_TOKEN_INVALID`.
+       `email_verified !== true` → 401 `GOOGLE_EMAIL_NOT_VERIFIED`.
+    2. Existing `oauth_accounts(provider, sub)` → log that user in; inactive user
+       → 401 `ACCOUNT_UNAVAILABLE`.
+    3. Email matches a local user **and that local user is already verified** →
+       link + log in.
+    4. Email matches an **unverified** local user → **do not auto-link**
+       (pre-hijacking defense); return 409 `GOOGLE_ACCOUNT_CONFLICT`.
+    5. No match → create user (`password_hash = NULL`,
+       `is_email_verified = true`) + oauth row in one transaction.
+    6. `oauth_accounts` already has both required unique constraints —
+       `unique(provider, provider_account_id)` and
+       `unique(user_id, provider)` — so Phase 5 needs **no migration**. If either
+       is ever missing, add it with a migration before relying on the recovery
+       logic.
+    7. Concurrent requests that lose a unique race are **re-read and continued**,
+       not returned as 500. Concurrent sign-ins for the same new Google subject
+       therefore converge on one user and one oauth row.
+    8. Every path that issues a session re-checks `is_active`, including existing
+       oauth logins, auto-links, explicit links, and new-user creation.
+    9. Missing `given_name`/`family_name` fall back to `name`, the email local
+       part, or `Google`/`User`, then truncate to the column limit, so the
+       non-null name columns cannot break. The service normalizes again before
+       writing.
+- Endpoints:
+
+| Method | Path                       | Chain / result                                                  |
+| ------ | -------------------------- | --------------------------------------------------------------- |
+| POST   | `/api/v1/auth/google`      | origin → `googleRateLimit` → validate → verify → 200 session    |
+| POST   | `/api/v1/auth/google/link` | origin → authenticate → `googleRateLimit` → validate → 200 user |
+| DELETE | `/api/v1/auth/google`      | origin → authenticate → `googleRateLimit` → 204                 |
+
+- `POST /google` returns the same session shape as login, sets the refresh
+  cookie, and includes `refreshToken` in the body outside production. It uses
+  `requireTrustedOrigin` because it sets the refresh cookie.
+- `POST /google/link` requires a verified Google email (`emailVerified !== true`
+  → 401 `GOOGLE_EMAIL_NOT_VERIFIED`) and requires the Google email to match the
+  authenticated user's email; mismatch → 409 `GOOGLE_EMAIL_MISMATCH`. Relinking
+  the same `sub` is idempotent; a different linked Google identity → 409
+  `GOOGLE_ALREADY_LINKED`; a `sub` owned by another user → 409
+  `GOOGLE_ACCOUNT_CONFLICT`. A successful link also marks the local email
+  verified, because Google proved ownership.
+- `DELETE /google` is 204 after unlinking, 404 `GOOGLE_NOT_LINKED` when nothing
+  is linked, and 409 `GOOGLE_ONLY_CREDENTIAL` when `password_hash` is null.
+- Google endpoints are rate-limited to 10/min per IP. Audit actions are
+  `auth.google.signup`, `auth.google.linked`, and `auth.google.unlinked`;
+  normal Google login is not audited, matching the login policy.
+- Password reset already supports `password_hash = NULL`: an active Google-only
+  user can request a reset OTP and set a password. Password login before that
+  returns `INVALID_CREDENTIALS`.
+- **Testing**: integration tests mock `verifyGoogleIdToken` and cover new-user
+  signup, mixed-case Google email normalization, missing-name fallback,
+  existing linked login, auto-link to a verified local user, refusal to
+  auto-link an unverified local user, unverified Google email, invalid token,
+  inactive linked user, concurrent same-sub sign-ins, link email mismatch, link
+  conflicts, link requiring a verified Google email, unlink success,
+  unlink-not-linked, refusal to unlink the only credential, Google-only
+  password login, and the Google-only password-reset path. A real ID token can
+  be pasted into `http-client.private.env.json` for the `.http` flow; never
+  commit it.
 
 ---
 
@@ -591,14 +648,14 @@ attempts-exceeded; expired code → `OTP_EXPIRED`; resend within 60s → 429.
 
 **Endpoints**
 
-| Method | Path                                    | Chain                                             |
-| ------ | --------------------------------------- | ------------------------------------------------- |
-| POST   | `/api/v1/pharmacies`                    | authenticate (+ verified email, see D10)          |
-| GET    | `/api/v1/pharmacies/mine`               | authenticate (works while PENDING/REJECTED)       |
-| PATCH  | `/api/v1/pharmacies/current`            | authenticate → tenant → requirePharmacyRole("ADMIN") |
-| GET    | `/api/v1/admin/pharmacies`              | authenticate → requireGlobalRole → validate query |
-| POST   | `/api/v1/admin/pharmacies/:id/approve`  | SUPER_ADMIN                                       |
-| POST   | `/api/v1/admin/pharmacies/:id/reject`   | SUPER_ADMIN, `{ reason }`                         |
+| Method | Path                                   | Chain                                                |
+| ------ | -------------------------------------- | ---------------------------------------------------- |
+| POST   | `/api/v1/pharmacies`                   | authenticate (+ verified email, see D10)             |
+| GET    | `/api/v1/pharmacies/mine`              | authenticate (works while PENDING/REJECTED)          |
+| PATCH  | `/api/v1/pharmacies/current`           | authenticate → tenant → requirePharmacyRole("ADMIN") |
+| GET    | `/api/v1/admin/pharmacies`             | authenticate → requireGlobalRole → validate query    |
+| POST   | `/api/v1/admin/pharmacies/:id/approve` | SUPER_ADMIN                                          |
+| POST   | `/api/v1/admin/pharmacies/:id/reject`  | SUPER_ADMIN, `{ reason }`                            |
 
 - Create pharmacy **in one transaction**: insert pharmacy `PENDING` + insert
   OWNER membership `ACTIVE` + audit. OWNER membership is ACTIVE immediately;
@@ -625,26 +682,26 @@ staff.
 
 ## 7. Missing items recommended (must / nice)
 
-| Item                                     | Verdict                                  | Recommendation                                                                                          |
-| ---------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Password hashing                         | **Must decide**                          | bcrypt cost 12 (already installed); argon2id is marginally better but adds a native dep. Keep `$2b$` prefix so a future migration is possible. |
-| Login lockout vs rate limit              | **Must**                                 | Rate limiting is the primary control; add a soft per-account counter (e.g. 10 failures/15 min) later, not a hard global lock (DoS). |
-| `is_email_verified` enforcement          | **Must**                                 | Block login until verified (flag-controlled), bypass for Google-verified emails.                        |
-| Refresh cookie + CSRF                    | **Must**                                 | httpOnly refresh cookie; access token in memory; `Origin` check on refresh/logout; no tokens in `localStorage`. |
-| Helmet + CORS allowlist + trust proxy    | **Must**                                 | Today `origin: []` blocks everything; rate limiting is wrong behind a proxy without `trust proxy`.      |
-| Audit logs                               | **Must**                                 | Table + events from Phase 2 onward; required for Phase 6 approvals.                                     |
-| Unique refresh `token_hash` index        | **Must**                                 | Replaces current non-unique index.                                                                      |
-| Session/device management                | Nice                                     | Columns added now; endpoints in 2B.                                                                     |
-| Staff invitations                        | **Must for a usable SaaS**               | Proposed Phase 7.                                                                                       |
-| Email change flow                        | Nice                                     | Reuse OTP table with `EMAIL_CHANGE`.                                                                    |
-| 2FA for SUPER_ADMIN                      | Nice now, must before real production    | TOTP later.                                                                                             |
-| Automated tests (Vitest + supertest)     | **Strongly recommended**                 | No runner exists; auth rotation/tenant isolation are exactly what manual tests miss. Adds devDeps only. |
-| Cleanup job (expired tokens/OTPs/audit)  | Nice                                     | Scheduled query or `pg_cron` later.                                                                     |
-| Max active sessions per user             | Nice                                     | Revoke oldest beyond 10.                                                                                |
-| Timing-safe login                        | Nice                                     | Dummy bcrypt compare on unknown email.                                                                  |
-| Password breach check (HIBP)             | Nice                                     | Later.                                                                                                  |
-| Email verification at pharmacy creation  | Must decide                              | Recommendation: require it (see D10).                                                                   |
-| Request IDs + log redaction              | **Must**                                 | `pino-http` already gives `req.id`; add redaction.                                                      |
+| Item                                    | Verdict                               | Recommendation                                                                                                                                 |
+| --------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Password hashing                        | **Must decide**                       | bcrypt cost 12 (already installed); argon2id is marginally better but adds a native dep. Keep `$2b$` prefix so a future migration is possible. |
+| Login lockout vs rate limit             | **Must**                              | Rate limiting is the primary control; add a soft per-account counter (e.g. 10 failures/15 min) later, not a hard global lock (DoS).            |
+| `is_email_verified` enforcement         | **Must**                              | Block login until verified (flag-controlled), bypass for Google-verified emails.                                                               |
+| Refresh cookie + CSRF                   | **Must**                              | httpOnly refresh cookie; access token in memory; `Origin` check on refresh/logout; no tokens in `localStorage`.                                |
+| Helmet + CORS allowlist + trust proxy   | **Must**                              | Today `origin: []` blocks everything; rate limiting is wrong behind a proxy without `trust proxy`.                                             |
+| Audit logs                              | **Must**                              | Table + events from Phase 2 onward; required for Phase 6 approvals.                                                                            |
+| Unique refresh `token_hash` index       | **Must**                              | Replaces current non-unique index.                                                                                                             |
+| Session/device management               | Nice                                  | Columns added now; endpoints in 2B.                                                                                                            |
+| Staff invitations                       | **Must for a usable SaaS**            | Proposed Phase 7.                                                                                                                              |
+| Email change flow                       | Nice                                  | Reuse OTP table with `EMAIL_CHANGE`.                                                                                                           |
+| 2FA for SUPER_ADMIN                     | Nice now, must before real production | TOTP later.                                                                                                                                    |
+| Automated tests (Vitest + supertest)    | **Strongly recommended**              | No runner exists; auth rotation/tenant isolation are exactly what manual tests miss. Adds devDeps only.                                        |
+| Cleanup job (expired tokens/OTPs/audit) | Nice                                  | Scheduled query or `pg_cron` later.                                                                                                            |
+| Max active sessions per user            | Nice                                  | Revoke oldest beyond 10.                                                                                                                       |
+| Timing-safe login                       | Nice                                  | Dummy bcrypt compare on unknown email.                                                                                                         |
+| Password breach check (HIBP)            | Nice                                  | Later.                                                                                                                                         |
+| Email verification at pharmacy creation | Must decide                           | Recommendation: require it (see D10).                                                                                                          |
+| Request IDs + log redaction             | **Must**                              | `pino-http` already gives `req.id`; add redaction.                                                                                             |
 
 ---
 
@@ -661,16 +718,16 @@ staff.
   `OTP_MAX_ATTEMPTS`, `OTP_RESEND_SECONDS`, `APP_URL`
 - Phase 4: `REDIS_URL`, `RATE_LIMIT_BLOCK_SECONDS`, `CORS_ORIGINS`,
   `TRUST_PROXY`
-- Phase 5: `GOOGLE_CLIENT_ID` (+ `GOOGLE_CLIENT_SECRET` only for code flow)
+- Phase 5: `GOOGLE_CLIENT_ID` (optional; ID-token flow only, no client secret)
 
 **Packages (approval required, nothing installed during planning)**
 
-| Phase | Package                               | Why                                   |
-| ----- | ------------------------------------- | ------------------------------------- |
-| 3     | `nodemailer`, `@types/nodemailer`     | SMTP mail                             |
-| 4     | `ioredis`, `rate-limiter-flexible`    | atomic counters + block duration      |
-| 5     | `google-auth-library`                 | verify Google ID token                |
-| opt.  | `vitest`, `supertest`, `@types/supertest` | automated auth tests              |
+| Phase | Package                                   | Why                              |
+| ----- | ----------------------------------------- | -------------------------------- |
+| 3     | `nodemailer`, `@types/nodemailer`         | SMTP mail                        |
+| 4     | `ioredis`, `rate-limiter-flexible`        | atomic counters + block duration |
+| 5     | `google-auth-library`                     | verify Google ID token           |
+| opt.  | `vitest`, `supertest`, `@types/supertest` | automated auth tests             |
 
 Already present: `jsonwebtoken`, `zod`, `bcrypt`, `helmet`, `compression`,
 `cors`, `cookie-parser`.

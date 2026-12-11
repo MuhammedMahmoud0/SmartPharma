@@ -1,0 +1,112 @@
+# Phase 5 — Google sign-in (Google Identity Services ID token)
+#
+# Prerequisites:
+#   - GOOGLE_CLIENT_ID set in .env (optional; without it the endpoint returns
+#     503 GOOGLE_NOT_CONFIGURED).
+#   - A real Google ID token in http-client.private.env.json as googleIdToken.
+#     Never commit it, and never paste a Google access/refresh token here.
+#
+# Google tokens are short-lived. Re-acquire one from the frontend or Google
+# Identity Services before re-running this file.
+#
+# The Google endpoint sets the httpOnly `sp_refresh` cookie, so every block
+# opts out of the cookie jar. Sign-in rate limit is 10/min per IP.
+#
+# The same Google ID token always resolves to the same subject. Re-running the
+# sign-in block logs the same Google-only user back in; it does not create a
+# new user.
+
+### 1. Sign in / sign up with Google (expect 200)
+# @name googleSignIn
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google
+Content-Type: application/json
+
+{
+    "idToken": "{{googleIdToken}}"
+}
+
+> {%
+    client.global.set("ACCESS_TOKEN", response.body.data.accessToken);
+    client.global.set("GOOGLE_REFRESH_TOKEN", response.body.data.refreshToken);
+%}
+
+### 2. Sign in again with the same Google subject (expect 200, same user)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google
+Content-Type: application/json
+
+{
+    "idToken": "{{googleIdToken}}"
+}
+
+### 3. Missing ID token (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google
+Content-Type: application/json
+
+{
+    "idToken": ""
+}
+
+### 4. Invalid or expired ID token (expect 401 GOOGLE_TOKEN_INVALID)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google
+Content-Type: application/json
+
+{
+    "idToken": "not-a-real-google-id-token"
+}
+
+### 5. Link Google to the signed-in local account (expect 200)
+#
+# The Google email must match the local account email and must be verified.
+# The subject must not already belong to another user.
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google/link
+Authorization: Bearer {{ACCESS_TOKEN}}
+Content-Type: application/json
+
+{
+    "idToken": "{{googleIdToken}}"
+}
+
+### 6. Link without an access token (expect 401 UNAUTHORIZED)
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google/link
+Content-Type: application/json
+
+{
+    "idToken": "{{googleIdToken}}"
+}
+
+### 7. Link with a different local account (expect 409 GOOGLE_EMAIL_MISMATCH)
+#
+# Sign in to a local account whose email is not the Google email, then replay
+# this block with that account's ACCESS_TOKEN.
+# @no-cookie-jar
+POST {{baseUrl}}/auth/google/link
+Authorization: Bearer {{ACCESS_TOKEN}}
+Content-Type: application/json
+
+{
+    "idToken": "{{googleIdToken}}"
+}
+
+### 8. Unlink Google from a password account (expect 204, then 404 on repeat)
+# @no-cookie-jar
+DELETE {{baseUrl}}/auth/google
+Authorization: Bearer {{ACCESS_TOKEN}}
+
+### 9. Repeat unlink (expect 404 GOOGLE_NOT_LINKED)
+# @no-cookie-jar
+DELETE {{baseUrl}}/auth/google
+Authorization: Bearer {{ACCESS_TOKEN}}
+
+### 10. Unlink a Google-only account (expect 409 GOOGLE_ONLY_CREDENTIAL)
+#
+# Use an ACCESS_TOKEN from block 1 for an account that never set a password.
+# Set a password through /auth/password/forgot + /auth/password/reset first.
+# @no-cookie-jar
+DELETE {{baseUrl}}/auth/google
+Authorization: Bearer {{ACCESS_TOKEN}}

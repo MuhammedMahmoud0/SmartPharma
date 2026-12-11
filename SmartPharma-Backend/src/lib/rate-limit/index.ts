@@ -1,5 +1,6 @@
 export {
     forgotPasswordRateLimit,
+    googleRateLimit,
     loginIpRateLimit,
     loginRateLimit,
     otpResendRateLimit,

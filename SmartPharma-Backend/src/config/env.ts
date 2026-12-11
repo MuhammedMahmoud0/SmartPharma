@@ -71,6 +71,7 @@ const envSchema = z
             .max(3600)
             .default(60),
         APP_URL: z.url().default("http://localhost:3000"),
+        GOOGLE_CLIENT_ID: optionalNonEmptyString,
         RATE_LIMIT_ENABLED: booleanString(true),
         RATE_LIMIT_BLOCK_SECONDS: z.coerce
             .number()

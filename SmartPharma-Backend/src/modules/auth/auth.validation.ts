@@ -53,6 +53,18 @@ export const refreshSchema = z.object({
 
 export const logoutSchema = refreshSchema;
 
+export const googleSignInSchema = z.object({
+    body: z.object({
+        idToken: z
+            .string()
+            .trim()
+            .min(1, "Google ID token is required")
+            .max(4096, "Google ID token is too long"),
+    }),
+    query: emptyQuery,
+    params: emptyParams,
+});
+
 export const sessionParamsSchema = z.object({
     body: z.object({}).default({}),
     query: emptyQuery,
@@ -104,10 +116,7 @@ export type LoginInput = z.infer<typeof loginSchema>["body"];
 export type SessionParams = z.infer<typeof sessionParamsSchema>["params"];
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>["body"];
 export type ResendEmailInput = z.infer<typeof resendEmailSchema>["body"];
-export type ForgotPasswordInput = z.infer<
-    typeof forgotPasswordSchema
->["body"];
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>["body"];
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>["body"];
-export type ChangePasswordInput = z.infer<
-    typeof changePasswordSchema
->["body"];
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>["body"];
+export type GoogleSignInInput = z.infer<typeof googleSignInSchema>["body"];

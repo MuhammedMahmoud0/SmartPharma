@@ -32,3 +32,6 @@ export const oauthAccounts = pgTable(
         ),
     ]
 );
+
+export type OAuthAccount = typeof oauthAccounts.$inferSelect;
+export type NewOAuthAccount = typeof oauthAccounts.$inferInsert;
