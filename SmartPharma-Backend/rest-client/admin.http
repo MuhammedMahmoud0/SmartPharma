@@ -1,0 +1,96 @@
+# Phase 6 — Super Admin pharmacy review
+#
+# Run rest-client/pharmacies.http first so NEW_PHARMACY_ID is set.
+# This file creates a second pending pharmacy for the rejection flow.
+#
+# Mint the tokens first:
+#   pnpm exec tsx src/scripts/mint-dev-token.ts super.admin@smartpharma.dev
+#   pnpm exec tsx src/scripts/mint-dev-token.ts owner.a@smartpharma.dev
+#
+# Put SUPER_ADMIN_TOKEN and OWNER_A_TOKEN in http-client.private.env.json.
+# Every block replays an explicit bearer token or asserts 403, so every block
+# opts out of the cookie jar.
+
+### Create a second PENDING pharmacy for rejection (expect 201)
+# @name createRejectPharmacy
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "name": "Reject Demo Pharmacy {{$timestamp}}",
+    "phone": "+20100000014",
+    "address": "14 Reject Street",
+    "city": "Cairo",
+    "licenseNumber": "LIC-REJECT-{{$timestamp}}"
+}
+
+> {%
+    client.global.set("REJECT_PHARMACY_ID", response.body.data.pharmacy.id);
+%}
+
+### List pending pharmacies (expect 200)
+# @no-cookie-jar
+GET {{baseUrl}}/admin/pharmacies?status=PENDING&limit=10
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Search pending pharmacies by name (expect 200)
+# @no-cookie-jar
+GET {{baseUrl}}/admin/pharmacies?status=PENDING&q=Reject%20Demo&page=1&limit=5
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Unknown admin list query (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+GET {{baseUrl}}/admin/pharmacies?status=PENDING&unexpected=value
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Approve NEW_PHARMACY_ID (expect 200 ACTIVE)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{NEW_PHARMACY_ID}}/approve
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Approve it again (expect 409 PHARMACY_ALREADY_REVIEWED)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{NEW_PHARMACY_ID}}/approve
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Reject REJECT_PHARMACY_ID with a reason (expect 200 REJECTED)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{REJECT_PHARMACY_ID}}/reject
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+Content-Type: application/json
+
+{
+    "reason": "License document is unreadable"
+}
+
+### Owner sees rejectionReason in /mine (expect 200)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/mine
+Authorization: Bearer {{OWNER_A_TOKEN}}
+
+### Unknown pharmacy (expect 404 PHARMACY_NOT_FOUND)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/00000000-0000-4000-8000-000000000000/approve
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Regular USER on admin list (expect 403)
+# @no-cookie-jar
+GET {{baseUrl}}/admin/pharmacies
+Authorization: Bearer {{OWNER_A_TOKEN}}
+
+### Regular USER on approve (expect 403)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{REJECT_PHARMACY_ID}}/approve
+Authorization: Bearer {{OWNER_A_TOKEN}}
+
+### Regular USER on reject (expect 403)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{REJECT_PHARMACY_ID}}/reject
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "reason": "Should never be applied"
+}

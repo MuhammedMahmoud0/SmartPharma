@@ -1,0 +1,1 @@
+export const MAX_PENDING_PHARMACIES_PER_USER = 3;

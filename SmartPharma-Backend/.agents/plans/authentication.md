@@ -1,12 +1,13 @@
 # SmartPharma — Authentication & Authorization Plan
 
-Status: **approved — Phases 1–5 implemented; Phase 5 awaiting review**
+Status: **approved — Phases 1–6 implemented; Phase 6 awaiting review**
 Scope: Phases 1–6 (Phase 7 proposed separately)
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 Approved on 2026-12-03. Decisions are recorded at the top of section 9.
-Phases 1–4 are implemented, tested, and reviewed. Phase 5 is implemented,
-tested, and awaiting review.
+Phases 1–5 are implemented, tested, and reviewed. Phase 6 is implemented,
+tested (including the rejected → resubmit lifecycle and creation safeguards),
+and awaiting review.
 
 ---
 
@@ -646,30 +647,80 @@ Status: **implemented (2026-12-10), awaiting review**.
 
 ### Phase 6 — Pharmacy onboarding + Super Admin approval
 
+Status: **implemented (2026-12-11), awaiting review**.
+
 **Endpoints**
 
-| Method | Path                                   | Chain                                                |
-| ------ | -------------------------------------- | ---------------------------------------------------- |
-| POST   | `/api/v1/pharmacies`                   | authenticate (+ verified email, see D10)             |
-| GET    | `/api/v1/pharmacies/mine`              | authenticate (works while PENDING/REJECTED)          |
-| PATCH  | `/api/v1/pharmacies/current`           | authenticate → tenant → requirePharmacyRole("ADMIN") |
-| GET    | `/api/v1/admin/pharmacies`             | authenticate → requireGlobalRole → validate query    |
-| POST   | `/api/v1/admin/pharmacies/:id/approve` | SUPER_ADMIN                                          |
-| POST   | `/api/v1/admin/pharmacies/:id/reject`  | SUPER_ADMIN, `{ reason }`                            |
+| Method | Path                                   | Chain                                                                    |
+| ------ | -------------------------------------- | ------------------------------------------------------------------------ |
+| POST   | `/api/v1/pharmacies`                   | authenticate → requireVerifiedEmail → validate → createPharmacyRateLimit |
+| POST   | `/api/v1/pharmacies/:id/resubmit`      | authenticate → requireVerifiedEmail → validate → createPharmacyRateLimit |
+| GET    | `/api/v1/pharmacies/mine`              | authenticate → validate (works while PENDING/REJECTED)                   |
+| PATCH  | `/api/v1/pharmacies/current`           | authenticate → tenant → requirePharmacyRole("ADMIN") → validate          |
+| GET    | `/api/v1/admin/pharmacies`             | router-level authenticate + requireGlobalRole → validate query           |
+| POST   | `/api/v1/admin/pharmacies/:id/approve` | router-level SUPER_ADMIN → validate params                               |
+| POST   | `/api/v1/admin/pharmacies/:id/reject`  | router-level SUPER_ADMIN → validate `{ reason }`                         |
 
-- Create pharmacy **in one transaction**: insert pharmacy `PENDING` + insert
-  OWNER membership `ACTIVE` + audit. OWNER membership is ACTIVE immediately;
-  the pharmacy status is the gate. Slug auto-generated from name, uniqueness
-  retried; `licenseNumber` conflict → 409.
-- Approve: `UPDATE … WHERE status = 'PENDING' RETURNING` (409 if already
-  reviewed) + `reviewNote/reviewedAt/reviewedBy` + audit (+ optional email to
-  owner). Reject stores `reviewNote` visible via `/pharmacies/mine`.
-- Tenant-scoped management stays blocked until `ACTIVE` via the existing tenant
-  middleware.
-- **Testing (`pharmacies.http`)**: create → `/mine` shows PENDING →
-  `/pharmacies/current` → 403 `PHARMACY_NOT_ACTIVE` → SUPER_ADMIN approves →
-  `/current` 200 → owner PATCH 200 → pharmacist PATCH 403 → header swapped to
-  another pharmacy 403.
+- `requireVerifiedEmail` always enforces D10 for pharmacy creation, regardless
+  of the login verification flag.
+- Create pharmacy **in one transaction**: lock the user row, enforce the pending
+  cap, insert pharmacy `PENDING` + insert OWNER membership `ACTIVE` + audit
+  `pharmacy.created`. OWNER membership is ACTIVE immediately; the pharmacy
+  status is the gate.
+- Creation safeguards:
+    - `createPharmacyRateLimit` is keyed by authenticated user id, 5 attempts per
+      hour with a 1-hour block, using the Redis limiter + in-memory insurance
+      fallback. No Redis URL means the per-process fallback is used. Validation
+      runs before the limiter, so body-validation failures do not consume the
+      user's budget.
+    - At most 3 `PENDING` pharmacies per OWNER. The check runs inside the creation
+      transaction after `SELECT … FOR UPDATE` on the user row, so concurrent
+      creations serialize. Exceeding it returns 409
+      `TOO_MANY_PENDING_PHARMACIES`.
+    - Resubmit uses the same limiter instance and the same pending cap.
+- **Rejected → resubmit lifecycle**: `POST /pharmacies/:id/resubmit` does not
+  use tenant middleware. The service requires an ACTIVE OWNER membership and
+  returns 404 `PHARMACY_NOT_FOUND` to non-members/non-owners. It accepts optional
+  `name`, `description`, `logoUrl` (https), `phone`, `email`, `address`, `city`,
+  and `licenseNumber`; `slug` and `status` stay immutable. The update is atomic
+  with `WHERE id = $1 AND status = 'REJECTED' RETURNING`; zero rows → 404 or 409
+  `PHARMACY_NOT_REJECTED`. It clears `reviewNote`, `reviewedAt`, and
+  `reviewedByUserId`, sets `PENDING`, and audits `pharmacy.resubmitted` with the
+  previous rejection reason + changed field names. A duplicate license returns
+  409 `LICENSE_NUMBER_ALREADY_EXISTS`. Resubmitted pharmacies reappear in the
+  admin `PENDING` list and can be approved/rejected normally.
+- Slug generation normalizes Latin names, retries collisions, and falls back to
+  `pharmacy-<random hex>` when the normalized slug would be empty (Arabic and
+  other non-Latin names). `licenseNumber` conflict → 409
+  `LICENSE_NUMBER_ALREADY_EXISTS`; exhausted slug retries → 409 `SLUG_CONFLICT`.
+  Unique violations are detected through Drizzle's wrapped transaction error.
+- All Phase 6 request bodies/queries/params use `.strict()`; unknown fields
+  return 400 `VALIDATION_ERROR`. Updates may change only `name`, `description`,
+  `logoUrl`, `phone`, `email`, `address`, and `city`; `logoUrl` must be https.
+- `GET /pharmacies/mine` returns only the caller's memberships, including
+  PENDING/REJECTED, and exposes `rejectionReason` for rejected pharmacies.
+- Approve/reject use one atomic
+  `UPDATE … WHERE id = $1 AND status = 'PENDING' RETURNING`, then re-read only
+  when zero rows changed: missing → 404 `PHARMACY_NOT_FOUND`, already reviewed →
+  409 `PHARMACY_ALREADY_REVIEWED`. Concurrent approvals produce one 200 and one 409.
+- Approval sets `ACTIVE`; rejection stores `reviewNote` (visible as
+  `rejectionReason`). Both set `reviewedAt`/`reviewedByUserId` and write an audit
+  event with `actorUserId`, `entityId`, and (for rejection) `reason` metadata.
+  Rejection reasons are trimmed and must be 5–500 characters. Owner email
+  notifications are deferred in this phase.
+- `requireGlobalRole("SUPER_ADMIN")` is applied once at the admin router level.
+- Added `src/scripts/promote-super-admin.ts`: takes an email, refuses when the
+  user does not exist, updates the global role, and logs/audits the promotion.
+- **Testing**: `tests/pharmacies.test.ts` covers creation, audit, unverified
+  creation, license conflicts, slug retries, Arabic fallback slugs, https-only
+  logos, strict fields, `/mine` isolation + `rejectionReason`, pending tenant
+  blocking, owner/pharmacist/non-member updates, admin filtering/strict queries,
+  regular-user admin denial, 404 vs 409, concurrent approvals, rejected →
+  resubmit with review-field clearing + audit, license correction conflicts,
+  non-owner/unverified resubmit denial, concurrent double resubmit, the 3-pending
+  cap (including concurrent creations and resubmit), and the dedicated per-user
+  sixth-request 429 rate-limit test. `.http` coverage is in `pharmacies.http` +
+  `admin.http`.
 
 ### Phase 7 (proposed, separate approval) — Staff invitations
 

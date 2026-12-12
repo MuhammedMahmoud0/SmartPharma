@@ -1,10 +1,18 @@
 # Phase 1 — authenticate + tenant + requireGlobalRole checks.
+# Phase 6 — pharmacy onboarding, /mine, owner updates.
+# Phase 6.1 — rejected -> resubmit lifecycle and creation safeguards.
+#
+# POST /pharmacies and POST /pharmacies/:id/resubmit share one per-user limiter:
+# 5 attempts/hour, 1-hour block. Pharmacy creation is also capped at 3 PENDING
+# pharmacies per OWNER; exceeding it returns 409 TOO_MANY_PENDING_PHARMACIES.
 #
 # Mint the tokens first (one command per identity):
 #   pnpm exec tsx src/scripts/mint-dev-token.ts owner.a@smartpharma.dev
 #   pnpm exec tsx src/scripts/mint-dev-token.ts pharmacist.a@smartpharma.dev
 #   pnpm exec tsx src/scripts/mint-dev-token.ts pending.owner@smartpharma.dev
 #   pnpm exec tsx src/scripts/mint-dev-token.ts inactive.user@smartpharma.dev
+#   pnpm exec tsx src/scripts/mint-dev-token.ts unverified.user@smartpharma.dev
+#   pnpm exec tsx src/scripts/mint-dev-token.ts super.admin@smartpharma.dev
 #
 # Put the tokens in http-client.private.env.json (gitignored):
 #   {
@@ -12,46 +20,288 @@
 #       "OWNER_A_TOKEN": "...",
 #       "PHARMACIST_A_TOKEN": "...",
 #       "PENDING_OWNER_TOKEN": "...",
-#       "INACTIVE_TOKEN": "..."
+#       "INACTIVE_TOKEN": "...",
+#       "UNVERIFIED_TOKEN": "...",
+#       "SUPER_ADMIN_TOKEN": "..."
 #     }
 #   }
 #
-# Run from Neovim with Kulala.
+# Every block replays an explicit bearer token or asserts a 401/403, so every
+# block opts out of the cookie jar.
+#
+# Run from Neovim with Kulala, top to bottom.
 
 ### Owner + ACTIVE Alpha pharmacy (expect 200)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{OWNER_A_TOKEN}}
 X-Pharmacy-Id: {{alphaPharmacyId}}
 
 ### Owner + Beta pharmacy, no membership (expect 403 TENANT_ACCESS_DENIED)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{OWNER_A_TOKEN}}
 X-Pharmacy-Id: {{betaPharmacyId}}
 
 ### Pending owner + PENDING Gamma pharmacy (expect 403 PHARMACY_NOT_ACTIVE)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{PENDING_OWNER_TOKEN}}
 X-Pharmacy-Id: {{gammaPharmacyId}}
 
 ### Pharmacist + SUSPENDED Beta membership (expect 403 MEMBERSHIP_NOT_ACTIVE)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{PHARMACIST_A_TOKEN}}
 X-Pharmacy-Id: {{betaPharmacyId}}
 
 ### Missing X-Pharmacy-Id (expect 400 TENANT_REQUIRED)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{OWNER_A_TOKEN}}
 
 ### Invalid X-Pharmacy-Id (expect 400 INVALID_TENANT_HEADER)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{OWNER_A_TOKEN}}
 X-Pharmacy-Id: alpha
 
 ### No access token (expect 401 UNAUTHORIZED)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 X-Pharmacy-Id: {{alphaPharmacyId}}
 
 ### Token for a deactivated account (expect 401 ACCOUNT_UNAVAILABLE)
+# @no-cookie-jar
 GET {{baseUrl}}/pharmacies/current
 Authorization: Bearer {{INACTIVE_TOKEN}}
 X-Pharmacy-Id: {{alphaPharmacyId}}
+
+
+# Phase 6 — onboarding
+
+### Create a PENDING pharmacy as owner A (expect 201)
+# @name createPharmacy
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "name": "Delta Pharmacy {{$timestamp}}",
+    "description": "Phase 6 onboarding flow",
+    "logoUrl": "https://cdn.smartpharma.dev/logo.png",
+    "phone": "+20100000010",
+    "email": "delta.{{$timestamp}}@smartpharma.dev",
+    "address": "10 Delta Street",
+    "city": "Cairo",
+    "licenseNumber": "LIC-DELTA-{{$timestamp}}"
+}
+
+> {%
+    client.global.set("NEW_PHARMACY_ID", response.body.data.pharmacy.id);
+%}
+
+### My pharmacies while PENDING (expect 200, rejectionReason null)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/mine
+Authorization: Bearer {{OWNER_A_TOKEN}}
+
+### PENDING pharmacy in tenant context (expect 403 PHARMACY_NOT_ACTIVE)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{NEW_PHARMACY_ID}}
+
+### Unverified user creates a pharmacy (expect 403 EMAIL_NOT_VERIFIED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies
+Authorization: Bearer {{UNVERIFIED_TOKEN}}
+Content-Type: application/json
+
+{
+    "name": "Unverified Pharmacy {{$timestamp}}",
+    "phone": "+20100000011",
+    "address": "11 Unverified Street",
+    "city": "Cairo",
+    "licenseNumber": "LIC-UNVERIFIED-{{$timestamp}}"
+}
+
+### Non-https logo (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "name": "HTTP Logo Pharmacy {{$timestamp}}",
+    "logoUrl": "http://cdn.smartpharma.dev/logo.png",
+    "phone": "+20100000012",
+    "address": "12 HTTP Street",
+    "city": "Cairo",
+    "licenseNumber": "LIC-HTTP-{{$timestamp}}"
+}
+
+### Unknown create field (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "name": "Strict Pharmacy {{$timestamp}}",
+    "phone": "+20100000013",
+    "address": "13 Strict Street",
+    "city": "Cairo",
+    "licenseNumber": "LIC-STRICT-{{$timestamp}}",
+    "status": "ACTIVE"
+}
+
+
+# Phase 6 — after Super Admin approval
+
+### Owner PATCH current pharmacy (expect 200)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{NEW_PHARMACY_ID}}
+Content-Type: application/json
+
+{
+    "name": "Delta Pharmacy Updated {{$timestamp}}",
+    "city": "Giza",
+    "description": "Updated after approval"
+}
+
+### PATCH immutable status field (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{NEW_PHARMACY_ID}}
+Content-Type: application/json
+
+{
+    "status": "ACTIVE"
+}
+
+### Pharmacist PATCH in Alpha (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "city": "Giza"
+}
+
+### Owner A PATCH with Beta header (expect 403 TENANT_ACCESS_DENIED)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{betaPharmacyId}}
+Content-Type: application/json
+
+{
+    "city": "Giza"
+}
+
+### Current pharmacy after approval (expect 200 ACTIVE)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{NEW_PHARMACY_ID}}
+
+
+# Phase 6.1 — rejected -> resubmit lifecycle
+
+### Create a pharmacy for the resubmit flow (expect 201)
+# @name createResubmitPharmacy
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "name": "Resubmit Demo Pharmacy {{$timestamp}}",
+    "phone": "+20100000015",
+    "address": "15 Resubmit Street",
+    "city": "Cairo",
+    "licenseNumber": "LIC-RESUBMIT-{{$timestamp}}"
+}
+
+> {%
+    client.global.set("RESUBMIT_PHARMACY_ID", response.body.data.pharmacy.id);
+%}
+
+### SUPER_ADMIN rejects it (expect 200 REJECTED)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{RESUBMIT_PHARMACY_ID}}/reject
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+Content-Type: application/json
+
+{
+    "reason": "License number needs correction"
+}
+
+### Owner resubmits with corrected license + address (expect 200 PENDING)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/{{RESUBMIT_PHARMACY_ID}}/resubmit
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "licenseNumber": "LIC-RESUBMIT-FIXED-{{$timestamp}}",
+    "address": "16 Corrected Street",
+    "city": "Giza"
+}
+
+### Resubmit a PENDING pharmacy (expect 409 PHARMACY_NOT_REJECTED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/{{RESUBMIT_PHARMACY_ID}}/resubmit
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "city": "Cairo"
+}
+
+### Non-owner resubmit (expect 404 PHARMACY_NOT_FOUND)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/{{RESUBMIT_PHARMACY_ID}}/resubmit
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "city": "Giza"
+}
+
+### Unverified resubmit (expect 403 EMAIL_NOT_VERIFIED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/{{RESUBMIT_PHARMACY_ID}}/resubmit
+Authorization: Bearer {{UNVERIFIED_TOKEN}}
+Content-Type: application/json
+
+{
+    "city": "Giza"
+}
+
+### Resubmit immutable field (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/{{RESUBMIT_PHARMACY_ID}}/resubmit
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "status": "PENDING"
+}
+
+### Resubmitted pharmacy returns to the admin PENDING list (expect 200)
+# @no-cookie-jar
+GET {{baseUrl}}/admin/pharmacies?status=PENDING&q=Resubmit%20Demo&limit=10
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}
+
+### Approve the resubmitted pharmacy (expect 200 ACTIVE)
+# @no-cookie-jar
+POST {{baseUrl}}/admin/pharmacies/{{RESUBMIT_PHARMACY_ID}}/approve
+Authorization: Bearer {{SUPER_ADMIN_TOKEN}}

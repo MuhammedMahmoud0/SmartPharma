@@ -1,5 +1,5 @@
 import { env } from "../../config/env";
-import { createRateLimiter, emailIpKey, ipKey } from "./limiters";
+import { createRateLimiter, emailIpKey, ipKey, userIdKey } from "./limiters";
 import { rateLimit } from "../../middlewares";
 
 const loginIpEmailLimiter = createRateLimiter({
@@ -58,6 +58,13 @@ const googleLimiter = createRateLimiter({
     duration: 60,
 });
 
+const createPharmacyLimiter = createRateLimiter({
+    keyPrefix: "rl:pharmacy:create:user",
+    points: 5,
+    duration: 60 * 60,
+    blockDuration: 60 * 60,
+});
+
 export const loginRateLimit = rateLimit(loginIpEmailLimiter, emailIpKey);
 export const loginIpRateLimit = rateLimit(loginIpLimiter, ipKey);
 export const registerRateLimit = rateLimit(registerLimiter, ipKey);
@@ -70,3 +77,7 @@ export const forgotPasswordRateLimit = rateLimit(
 );
 export const resetPasswordRateLimit = rateLimit(resetPasswordLimiter, ipKey);
 export const googleRateLimit = rateLimit(googleLimiter, ipKey);
+export const createPharmacyRateLimit = rateLimit(
+    createPharmacyLimiter,
+    userIdKey
+);

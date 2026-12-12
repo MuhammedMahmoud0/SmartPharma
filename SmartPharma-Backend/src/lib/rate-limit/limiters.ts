@@ -39,6 +39,10 @@ export function ipKey(req: Request): string {
     return req.ip ?? "unknown";
 }
 
+export function userIdKey(req: Request): string {
+    return req.user?.id ?? "unknown";
+}
+
 export function emailIpKey(req: Request): string {
     const body = req.body as { email?: unknown } | undefined;
     const email =

@@ -64,3 +64,16 @@ export const requireGlobalRole = (...roles: GlobalRole[]): RequestHandler => {
         next();
     };
 };
+
+export const requireVerifiedEmail: RequestHandler = (req, _res, next) => {
+    const user = getAuthUser(req);
+
+    if (!user.isEmailVerified) {
+        throw new ForbiddenError(
+            "Please verify your email before continuing",
+            "EMAIL_NOT_VERIFIED"
+        );
+    }
+
+    next();
+};

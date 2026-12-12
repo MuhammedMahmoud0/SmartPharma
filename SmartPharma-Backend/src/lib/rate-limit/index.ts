@@ -8,5 +8,6 @@ export {
     refreshRateLimit,
     registerRateLimit,
     resetPasswordRateLimit,
+    createPharmacyRateLimit,
 } from "./auth-limiters";
-export { createRateLimiter, emailIpKey, ipKey } from "./limiters";
+export { createRateLimiter, emailIpKey, ipKey, userIdKey } from "./limiters";
