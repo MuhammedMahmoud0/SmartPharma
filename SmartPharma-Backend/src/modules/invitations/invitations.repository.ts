@@ -158,6 +158,29 @@ export async function updateInvitationInTx(
     return invitation;
 }
 
+export async function revokePendingInvitationsByInviterInTx(
+    tx: Transaction,
+    pharmacyId: string,
+    inviterUserId: string,
+    revokedByUserId: string | null
+) {
+    return tx
+        .update(pharmacyInvitations)
+        .set({
+            status: "REVOKED",
+            revokedAt: new Date(),
+            revokedByUserId,
+        })
+        .where(
+            and(
+                eq(pharmacyInvitations.pharmacyId, pharmacyId),
+                eq(pharmacyInvitations.invitedByUserId, inviterUserId),
+                eq(pharmacyInvitations.status, "PENDING")
+            )
+        )
+        .returning();
+}
+
 export async function findPharmacyByIdInTx(
     tx: Transaction,
     pharmacyId: string

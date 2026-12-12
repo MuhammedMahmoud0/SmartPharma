@@ -1,6 +1,7 @@
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { db } from "../../db";
+import type { Transaction } from "../../db/types";
 import type {
     Pharmacy,
     PharmacyInvitation,
@@ -39,6 +40,7 @@ import {
     insertInvitationInTx,
     insertMembershipInTx,
     listPendingInvitationsInTx,
+    revokePendingInvitationsByInviterInTx,
     updateInvitationInTx,
 } from "./invitations.repository";
 import type {
@@ -359,6 +361,57 @@ export async function revokeInvitationForPharmacy(
     }
 
     return toPublicInvitation(outcome.invitation);
+}
+
+export interface RevokeInvitationsForInviterArgs {
+    pharmacyId: string;
+    inviterUserId: string;
+    revokedByUserId: string | null;
+    actorUserId: string | null;
+    meta?: AuthRequestMeta;
+}
+
+/**
+ * Revokes every pending invitation created by an inviter who just lost the
+ * ability to invite (removed, suspended, left, or demoted below ADMIN).
+ * Must run inside the same transaction as the membership mutation.
+ */
+export async function revokePendingInvitationsForInviterInTx(
+    tx: Transaction,
+    args: RevokeInvitationsForInviterArgs
+): Promise<PharmacyInvitation[]> {
+    const revoked = await revokePendingInvitationsByInviterInTx(
+        tx,
+        args.pharmacyId,
+        args.inviterUserId,
+        args.revokedByUserId
+    );
+
+    for (const invitation of revoked) {
+        await writeAuditLog(
+            {
+                action: "pharmacy.invitation.revoked",
+                actorUserId: args.actorUserId,
+                pharmacyId: args.pharmacyId,
+                entityType: "pharmacy_invitation",
+                entityId: invitation.id,
+                metadata: {
+                    reason: "inviter_lost_access",
+                    actorUserId: args.actorUserId,
+                    inviterUserId: args.inviterUserId,
+                    email: invitation.email,
+                    role: invitation.role,
+                },
+            },
+            {
+                tx,
+                ipAddress: args.meta?.ipAddress,
+                userAgent: args.meta?.userAgent,
+            }
+        );
+    }
+
+    return revoked;
 }
 
 export async function acceptInvitationForUser(

@@ -1,0 +1,293 @@
+# Phase 7B — member management.
+#
+# Endpoints:
+#   GET    /pharmacies/current/members
+#   PATCH  /pharmacies/current/members/:id/role
+#   POST   /pharmacies/current/members/:id/suspend
+#   POST   /pharmacies/current/members/:id/reactivate
+#   DELETE /pharmacies/current/members/:id
+#   POST   /pharmacies/current/members/leave
+#
+# Setup:
+#   1. Run the Phase 6 seed so Alpha has owner.a, admin.a, pharmacist.a and
+#      inventory.a.
+#   2. Mint tokens for the identities used here:
+#        pnpm exec tsx src/scripts/mint-dev-token.ts owner.a@smartpharma.dev
+#        pnpm exec tsx src/scripts/mint-dev-token.ts admin.a@smartpharma.dev
+#        pnpm exec tsx src/scripts/mint-dev-token.ts pharmacist.a@smartpharma.dev
+#        pnpm exec tsx src/scripts/mint-dev-token.ts inventory.a@smartpharma.dev
+#   3. Put them in http-client.private.env.json:
+#        OWNER_A_TOKEN, ADMIN_A_TOKEN, PHARMACIST_A_TOKEN, INVENTORY_A_TOKEN
+#
+# The list block below captures the membership ids of the seeded Alpha members.
+# Safe mutation blocks target inventory.a so admin.a and pharmacist.a keep their
+# roles for the remaining checks. The final remove/leave blocks are destructive;
+# re-run the seed afterwards.
+#
+# Every request replays an explicit bearer token or asserts a 401/403/404, so
+# every block opts out of the cookie jar.
+
+# List
+
+### OWNER lists Alpha members (expect 200, user details + role/status)
+# @name listMembers
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/members
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+> {%
+    const members = response.body.data.members;
+    const byEmail = (email) => members.find((member) => member.email === email);
+    const owner = byEmail("{{ownerAEmail}}");
+    const admin = byEmail("{{adminAEmail}}");
+    const pharmacist = byEmail("{{pharmacistAEmail}}");
+    const inventory = byEmail("{{inventoryAEmail}}");
+
+    client.global.set("OWNER_MEMBER_ID", owner.id);
+    client.global.set("ADMIN_MEMBER_ID", admin.id);
+    client.global.set("PHARMACIST_MEMBER_ID", pharmacist.id);
+    client.global.set("INVENTORY_MEMBER_ID", inventory.id);
+%}
+
+### ADMIN lists Alpha members (expect 200)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/members
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### PHARMACIST lists members (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/members
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Non-member lists Alpha members (expect 403 TENANT_ACCESS_DENIED)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/members
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{betaPharmacyId}}
+
+### No access token (expect 401 UNAUTHORIZED)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/members
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+# Role changes
+
+### OWNER promotes inventory to PHARMACIST (expect 200)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "PHARMACIST"
+}
+
+### OWNER restores inventory to INVENTORY_MANAGER (expect 200)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "INVENTORY_MANAGER"
+}
+
+### Same-role change (expect 200 no-op)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "INVENTORY_MANAGER"
+}
+
+### ADMIN changes a lower role (expect 200)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "PHARMACIST"
+}
+
+### ADMIN restores the lower role (expect 200)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "INVENTORY_MANAGER"
+}
+
+### ADMIN promotes someone to ADMIN (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "ADMIN"
+}
+
+### ADMIN manages another ADMIN (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{ADMIN_MEMBER_ID}}/role
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "PHARMACIST"
+}
+
+### Promote to OWNER is rejected (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "OWNER"
+}
+
+### Unknown role body field (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "PHARMACIST",
+    "pharmacyId": "{{alphaPharmacyId}}"
+}
+
+### Unknown/cross-pharmacy member id (expect 404 MEMBER_NOT_FOUND)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/00000000-0000-4000-8000-000000000000/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "PHARMACIST"
+}
+
+# Suspend / reactivate
+
+### Suspend inventory (expect 200 SUSPENDED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/suspend
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Suspend the same member again (expect 409 MEMBERSHIP_ALREADY_SUSPENDED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/suspend
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Reactivate inventory (expect 200 ACTIVE)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/reactivate
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Reactivate an active member (expect 409 MEMBERSHIP_NOT_SUSPENDED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/reactivate
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### PHARMACIST suspends someone (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}/suspend
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### ADMIN suspends another ADMIN (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{ADMIN_MEMBER_ID}}/suspend
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+# Last-owner protection (safe: all expect 409 and change nothing)
+
+### OWNER suspends themselves (expect 409 LAST_OWNER_PROTECTED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/{{OWNER_MEMBER_ID}}/suspend
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### OWNER demotes themselves (expect 409 LAST_OWNER_PROTECTED)
+# @no-cookie-jar
+PATCH {{baseUrl}}/pharmacies/current/members/{{OWNER_MEMBER_ID}}/role
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "role": "ADMIN"
+}
+
+### OWNER removes themselves (expect 409 LAST_OWNER_PROTECTED)
+# @no-cookie-jar
+DELETE {{baseUrl}}/pharmacies/current/members/{{OWNER_MEMBER_ID}}
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### OWNER leaves Alpha (expect 409 LAST_OWNER_PROTECTED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/leave
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+# Destructive: re-run the seed after these blocks.
+
+### OWNER removes inventory (expect 204, row deleted)
+# @no-cookie-jar
+DELETE {{baseUrl}}/pharmacies/current/members/{{INVENTORY_MEMBER_ID}}
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Removed member requests the tenant context (expect 403 TENANT_ACCESS_DENIED)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current
+Authorization: Bearer {{INVENTORY_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### PHARMACIST leaves Alpha (expect 204)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/members/leave
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Member lists after leaving (expect 403 TENANT_ACCESS_DENIED)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/members
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+# D13 manual check (inviter lost access)
+#
+# 1. As ADMIN_A, create an invitation for a fresh email.
+# 2. Copy the token from the development console mail link.
+# 3. As OWNER_A, suspend (or demote/remove) admin.a.
+# 4. GET /pharmacies/current/invitations as OWNER_A: that invitation is REVOKED.
+# 5. Accept the old token as the invitee: expect 409 INVITATION_REVOKED.
+# 6. Invitations created by other members remain PENDING.
+#
+# Restore admin.a manually (or re-seed) after the check.

@@ -8,6 +8,7 @@ import {
     validate,
 } from "../../middlewares";
 import { pharmacyInvitationsRouter } from "../invitations";
+import { membersRouter } from "../members";
 import {
     createPharmacy,
     getCurrentPharmacy,
@@ -47,6 +48,7 @@ router.get(
     listMyPharmacies
 );
 router.use("/current/invitations", pharmacyInvitationsRouter);
+router.use("/current/members", membersRouter);
 router.get("/current", authenticate, tenant, getCurrentPharmacy);
 router.patch(
     "/current",

@@ -1,13 +1,14 @@
 # SmartPharma — Authentication & Authorization Plan
 
-Status: **approved — Phases 1–6 implemented; Phase 7A implemented (migration pending)**
+Status: **approved — Phases 1–6 implemented; Phase 7A/7B implemented (awaiting review)**
 Scope: Phases 1–7 (Phase 7 split into 7A invitations and 7B member management)
 Last updated: 2026-12-12
 
 Approved on 2026-12-03. Phase 7 decisions were approved on 2026-12-12 and are
 recorded in section 9. Phases 1–6 are implemented, tested, and committed.
-Phase 7A is implemented and awaiting review; its migration is generated but not
-applied. Phase 7B is not started.
+Phase 7A/7B are implemented and awaiting review. Migration `0002` is generated
+and applied to `smartpharma_test` only; it is not yet applied to the dev
+database. Phase 7B needs no schema change.
 
 ---
 
@@ -144,6 +145,7 @@ src/
 │   │   └── index.ts
 │   ├── pharmacies/                 # same slice
 │   ├── invitations/                # Phase 7A: create/list/revoke/accept
+│   ├── members/                    # Phase 7B: list/role/suspend/reactivate/remove/leave
 │   └── admin/                      # same slice (SUPER_ADMIN endpoints)
 ├── routes/
 │   ├── index.ts                    # /health + mount /v1
@@ -159,6 +161,7 @@ rest-client/                        # Kulala collections
 ├── auth.http
 ├── pharmacies.http
 ├── invitations.http
+├── members.http
 ├── admin.http
 └── rate-limit.http
 http-client.env.json                # shared vars (already points at /api/v1)
@@ -832,31 +835,57 @@ review 7A first; do not start 7B until 7A is accepted.
   invitation token never reaches the logs. `.http` coverage lives in
   `invitations.http`.
 
-#### Phase 7B — Member management (not started)
+#### Phase 7B — Member management (implemented 2026-12-12, awaiting review)
 
-**Endpoints (planned)**
+**Endpoints**
 
-| Method | Path                                                   | Notes                       |
-| ------ | ------------------------------------------------------ | --------------------------- |
-| GET    | `/api/v1/pharmacies/current/members`                   | OWNER/ADMIN only            |
-| PATCH  | `/api/v1/pharmacies/current/members/:id/role`          | same-role → `200` no-op     |
-| POST   | `/api/v1/pharmacies/current/members/:id/suspend`       |                             |
-| POST   | `/api/v1/pharmacies/current/members/:id/reactivate`    |                             |
-| DELETE | `/api/v1/pharmacies/current/members/:id`               | hard delete                 |
-| POST   | `/api/v1/pharmacies/current/members/leave`             |                             |
+| Method | Path                                                  | Success         | Notes                                                                                                |
+| ------ | ----------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/pharmacies/current/members`                  | `200 { members }` | OWNER/ADMIN only; includes name, email, role, status (suspended members included)                  |
+| PATCH  | `/api/v1/pharmacies/current/members/:id/role`         | `200 { member }`  | body `{ role: ADMIN \| PHARMACIST \| INVENTORY_MANAGER }`; same-role → `200` no-op                  |
+| POST   | `/api/v1/pharmacies/current/members/:id/suspend`      | `200 { member }`  | `ACTIVE → SUSPENDED`                                                                                 |
+| POST   | `/api/v1/pharmacies/current/members/:id/reactivate`   | `200 { member }`  | `SUSPENDED → ACTIVE`                                                                                 |
+| DELETE | `/api/v1/pharmacies/current/members/:id`              | `204`             | hard delete of the membership row                                                                    |
+| POST   | `/api/v1/pharmacies/current/members/leave`            | `204`             | any active member; acts on the caller's own membership                                               |
 
-- **Role matrix:** `OWNER` manages every non-OWNER role. `ADMIN` manages only
-  roles strictly below `ADMIN`. No promotion to `OWNER` in Phase 7; last-owner
-  protection is tested with direct DB fixtures. Ownership transfer is required
-  before production because the last `OWNER` cannot leave or be demoted.
-- **D13 revocation rule (changed 2026-12-12):** when a member is removed,
-  suspended, leaves, or is demoted so they can no longer invite, revoke every
-  `PENDING` invitation they created for that pharmacy in the same transaction,
-  write an audit row with reason `inviter_lost_access`, and keep invitations
-  created by other members untouched. Tests must assert each trigger, that the
-  old token then fails with `409 INVITATION_REVOKED`, and that other members'
-  invitations remain valid.
-- **Cross-pharmacy ids** return `404`, never `403`.
+- **Role matrix:** `OWNER` manages every role, including another `OWNER`
+  (subject to last-owner protection). `ADMIN` manages only roles strictly below
+  `ADMIN` and cannot assign `ADMIN` or `OWNER`. No promotion to `OWNER` in
+  Phase 7.
+- **Last-owner protection:** every mutation locks the pharmacy row
+  (`SELECT … FOR UPDATE`) first, then the target membership. A mutation that
+  would remove the last `ACTIVE OWNER` (demote, suspend, remove, leave) returns
+  `409 LAST_OWNER_PROTECTED`. With two owners, one can be demoted, suspended,
+  removed, or leave; the remaining owner is then protected. Tested with direct
+  DB fixtures that insert a second `OWNER`. Ownership transfer remains a
+  production prerequisite.
+- **D13 revocation (implemented):** remove, suspend, and leave revoke every
+  `PENDING` invitation the member created for that pharmacy in the same
+  transaction. `revoked_by_user_id` is the acting user, or `NULL` when the
+  member leaves. Each revocation writes `pharmacy.invitation.revoked` with
+  `metadata.reason = "inviter_lost_access"`. Demotion revokes only when invite
+  capability is lost (`ADMIN|OWNER → PHARMACIST|INVENTORY_MANAGER`); a same-role
+  no-op or a promotion does not revoke. Invitations created by other members
+  stay `PENDING`, and the old token then returns `409 INVITATION_REVOKED`.
+- **Error codes:** `404 MEMBER_NOT_FOUND` for unknown/cross-pharmacy ids,
+  `403 ROLE_FORBIDDEN`, `409 LAST_OWNER_PROTECTED`,
+  `409 MEMBERSHIP_ALREADY_SUSPENDED`, `409 MEMBERSHIP_NOT_ACTIVE` (suspend a
+  non-active member), `409 MEMBERSHIP_NOT_SUSPENDED` (reactivate a non-suspended
+  member), and `400 VALIDATION_ERROR` (including `role: "OWNER"` or unknown
+  fields).
+- **Tenant enforcement:** a suspended member gets `403 MEMBERSHIP_NOT_ACTIVE`
+  and a removed member gets `403 TENANT_ACCESS_DENIED` on the next request, even
+  with a still-valid access token. Reactivation restores access.
+- **Audit durability:** removal is a hard delete of the membership only. Audit
+  rows use `entity_id = membership id` (no FK) and keep `actorUserId`,
+  `targetUserId`, and `targetEmail` in `metadata`, so they survive membership
+  deletion and deletion of either user. `actor_user_id` and `pharmacy_id` use
+  `ON DELETE SET NULL`.
+- **Re-invite:** a removed member has no membership row, so the same email can
+  be invited again and rejoin with a new token.
+- **No schema change** for 7B; `pharmacy_memberships` is unchanged and no new
+  migration is needed. Tests live in `tests/members.test.ts` (31 tests) and
+  `.http` coverage in `members.http`.
 
 ---
 
@@ -949,8 +978,8 @@ Already present: `jsonwebtoken`, `zod`, `bcrypt`, `helmet`, `compression`,
 - **D7.2:** accept is `POST /api/v1/invitations/accept`; the email link uses the
   `/invitations/accept#token=…` fragment. The frontend persists the token across
   the login/register redirect.
-- **D7.3:** revoke returns `200` with the revoked invitation; leave is defined
-  with the 7B member endpoints.
+- **D7.3:** revoke returns `200` with the revoked invitation; leave is
+  `POST /api/v1/pharmacies/current/members/leave` and returns `204`.
 - **D7.4:** no promotion to `OWNER` in Phase 7. Last-owner protection is tested
   with direct DB fixtures; ownership transfer is required before production.
 - **D7.5:** member list is OWNER/ADMIN only.
