@@ -72,6 +72,7 @@ const envSchema = z
             .default(60),
         APP_URL: z.url().default("http://localhost:3000"),
         GOOGLE_CLIENT_ID: optionalNonEmptyString,
+        INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
         RATE_LIMIT_ENABLED: booleanString(true),
         RATE_LIMIT_BLOCK_SECONDS: z.coerce
             .number()

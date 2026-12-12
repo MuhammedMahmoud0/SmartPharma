@@ -7,6 +7,7 @@ import {
     tenant,
     validate,
 } from "../../middlewares";
+import { pharmacyInvitationsRouter } from "../invitations";
 import {
     createPharmacy,
     getCurrentPharmacy,
@@ -45,6 +46,7 @@ router.get(
     validate(minePharmaciesSchema),
     listMyPharmacies
 );
+router.use("/current/invitations", pharmacyInvitationsRouter);
 router.get("/current", authenticate, tenant, getCurrentPharmacy);
 router.patch(
     "/current",

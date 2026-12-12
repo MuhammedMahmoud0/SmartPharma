@@ -15,6 +15,13 @@
       "when": 1796250827214,
       "tag": "0001_open_hitman",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797069311751,
+      "tag": "0002_pharmacy_invitations",
+      "breakpoints": true
     }
   ]
 }

@@ -1,13 +1,13 @@
 # SmartPharma — Authentication & Authorization Plan
 
-Status: **approved — Phases 1–6 implemented; Phase 6 awaiting review**
-Scope: Phases 1–6 (Phase 7 proposed separately)
-Last updated: 2026-12-11
+Status: **approved — Phases 1–6 implemented; Phase 7A implemented (migration pending)**
+Scope: Phases 1–7 (Phase 7 split into 7A invitations and 7B member management)
+Last updated: 2026-12-12
 
-Approved on 2026-12-03. Decisions are recorded at the top of section 9.
-Phases 1–5 are implemented, tested, and reviewed. Phase 6 is implemented,
-tested (including the rejected → resubmit lifecycle and creation safeguards),
-and awaiting review.
+Approved on 2026-12-03. Phase 7 decisions were approved on 2026-12-12 and are
+recorded in section 9. Phases 1–6 are implemented, tested, and committed.
+Phase 7A is implemented and awaiting review; its migration is generated but not
+applied. Phase 7B is not started.
 
 ---
 
@@ -128,6 +128,7 @@ src/
 │   ├── otp.ts                      # generate + HMAC + timingSafeEqual
 │   ├── mailer.ts / email-templates.ts
 │   ├── google.ts                   # verifyIdToken
+│   ├── invitation-token.ts         # generate + SHA-256 hash (Phase 7A)
 │   ├── audit.ts                    # auditLog(tx?, event)
 │   └── rate-limit/                 # keys.ts, store.ts, limiters.ts
 ├── modules/
@@ -142,6 +143,7 @@ src/
 │   │   ├── auth.types.ts
 │   │   └── index.ts
 │   ├── pharmacies/                 # same slice
+│   ├── invitations/                # Phase 7A: create/list/revoke/accept
 │   └── admin/                      # same slice (SUPER_ADMIN endpoints)
 ├── routes/
 │   ├── index.ts                    # /health + mount /v1
@@ -156,6 +158,7 @@ src/
 rest-client/                        # Kulala collections
 ├── auth.http
 ├── pharmacies.http
+├── invitations.http
 ├── admin.http
 └── rate-limit.http
 http-client.env.json                # shared vars (already points at /api/v1)
@@ -322,12 +325,41 @@ reviewedByUserId: uuid("reviewed_by_user_id").references(() => users.id, {
 
 Needed so a rejected owner can see _why_, without exposing audit logs.
 
-### 4.7 Deferred (Phase 7) — `pharmacy_invitations`
+### 4.7 Phase 7A — `pharmacy_invitations` (approved 2026-12-12)
 
-`id, pharmacyId, email, role, tokenHash, status(PENDING|ACCEPTED|REVOKED|EXPIRED), invitedByUserId, expiresAt, createdAt`.
-Not in this plan unless approved.
+New `invitation_status` enum (`PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`) and
+`pharmacy_invitations`:
 
-`pharmacy_memberships` needs no schema change for phases 1–6.
+| Column         | Type             | Notes                                      |
+| -------------- | ---------------- | ------------------------------------------ |
+| `id`           | uuid PK          | `defaultRandom()`                          |
+| `pharmacy_id`  | uuid FK          | → `pharmacies.id`, `ON DELETE CASCADE`     |
+| `email`        | varchar(255)     | lowercase; `CHECK (email = lower(email))`  |
+| `role`         | `pharmacy_role`  | never `OWNER`; `CHECK (role <> 'OWNER')`   |
+| `token_hash`   | text             | SHA-256 of the opaque `inv_…` token; unique |
+| `status`       | `invitation_status` | default `PENDING`                      |
+| `invited_by_user_id` | uuid FK    | → `users.id`, `ON DELETE SET NULL`         |
+| `expires_at`   | timestamptz      | `now + INVITATION_TTL_DAYS`                |
+| `accepted_at`  | timestamptz      | nullable                                   |
+| `accepted_by_user_id` | uuid FK   | → `users.id`, `ON DELETE SET NULL`         |
+| `revoked_at`   | timestamptz      | nullable                                   |
+| `revoked_by_user_id` | uuid FK    | → `users.id`, `ON DELETE SET NULL`         |
+| `created_at` / `updated_at` | timestamptz | `defaultNow()` / `$onUpdate`  |
+
+Indexes:
+
+- unique `token_hash`;
+- unique `(pharmacy_id, email)` **where `status = 'PENDING'`** (one live
+  invitation per email per pharmacy);
+- `(pharmacy_id, status, created_at)` for the list endpoint;
+- `email`, `invited_by_user_id`.
+
+`pharmacy_memberships` needs no Phase 7 schema change.
+
+**Future-schema note:** removal from a pharmacy is a hard delete (Phase 7B), so
+future domain tables must reference `users.id` (with `ON DELETE SET NULL` where
+the row must survive), never a pharmacy-membership id. Membership ids are not
+stable identities.
 
 ---
 
@@ -390,7 +422,16 @@ Global: helmet → cors → compression → express.json({limit:"100kb"})
 login/register/otp:   rateLimit → validate → controller
 protected:            authenticate → [requireGlobalRole] → rateLimit?
                       → validate → tenant → requirePharmacyRole → controller
+invitation create:    authenticate → tenant → requirePharmacyRole("ADMIN")
+                      → validate → user rateLimit → pharmacy rateLimit
+                      → controller
+invitation accept:    authenticate → requireVerifiedEmail → validate
+                      → user rateLimit → controller
 ```
+
+Validation runs before the invitation limiters, so invalid bodies do not consume
+the budget. The pharmacy-scoped limiter needs `req.tenant`, hence tenant lookup
+must precede it.
 
 `authenticate` rejects missing/invalid/expired tokens, then loads the user and
 rejects `!isActive`.
@@ -722,12 +763,100 @@ Status: **implemented (2026-12-11), awaiting review**.
   sixth-request 429 rate-limit test. `.http` coverage is in `pharmacies.http` +
   `admin.http`.
 
-### Phase 7 (proposed, separate approval) — Staff invitations
+### Phase 7 — Staff invitations + member management (approved 2026-12-12)
 
-`pharmacy_invitations` table + `POST /api/v1/pharmacies/current/invitations`,
-`POST /api/v1/invitations/:token/accept`, membership CRUD, role changes.
-Recommended right after Phase 6, because without it no pharmacy can ever add
-staff.
+Split into **7A — invitations** and **7B — member management**. Implement and
+review 7A first; do not start 7B until 7A is accepted.
+
+#### Phase 7A — Invitations (implemented 2026-12-12, awaiting review)
+
+**Endpoints**
+
+| Method | Path                                              | Chain                                                                                                                       |
+| ------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/pharmacies/current/invitations`          | authenticate → tenant → requirePharmacyRole("ADMIN") → validate → user limiter (10/h) → pharmacy limiter (30/h) → controller |
+| GET    | `/api/v1/pharmacies/current/invitations`          | authenticate → tenant → requirePharmacyRole("ADMIN") → validate                                                              |
+| DELETE | `/api/v1/pharmacies/current/invitations/:id`      | authenticate → tenant → requirePharmacyRole("ADMIN") → validate                                                              |
+| POST   | `/api/v1/invitations/accept`                      | authenticate → requireVerifiedEmail → validate → user limiter (10/h) → controller                                            |
+
+- **Token delivery:** the raw token exists only in the invitation email and the
+  accept request body. Create returns the invitation without `token` or
+  `tokenHash`; accept takes `{ token }` in the body. Never put the token in a
+  URL path.
+- **Email link:** `${APP_URL}/invitations/accept#token=<token>` (fragment, not a
+  path segment). The frontend must persist the fragment token across the
+  login/register redirect; otherwise the invitation is lost.
+- **Create response:** `201` with `{ invitation, emailSent }`. Email is sent
+  after the transaction commits. If delivery fails, the invitation remains
+  `PENDING`, the response is still `201` with `emailSent: false`, and the raw
+  token is never returned.
+- **Invitable roles:** `ADMIN`, `PHARMACIST`, `INVENTORY_MANAGER`. `OWNER`
+  invitations are rejected at validation, and a DB `CHECK (role <> 'OWNER')`
+  backs the Zod rule. An `ADMIN` actor can only invite roles strictly below
+  `ADMIN`; only an `OWNER` can invite `ADMIN`.
+- **Create rules:** normalized lowercase email; any existing membership (any
+  status) → `409 USER_ALREADY_MEMBER`; a live pending invitation for the same
+  email → `409 INVITATION_ALREADY_PENDING`; more than 20 live pending
+  invitations per pharmacy → `409 TOO_MANY_PENDING_INVITATIONS`. Overdue
+  `PENDING` rows are marked `EXPIRED` before these checks.
+- **List:** returns only live `PENDING` invitations for the current pharmacy;
+  overdue rows are lazily marked `EXPIRED` and excluded. No token or hash is
+  returned.
+- **Revoke:** atomic and scoped by `(id, pharmacyId)`; cross-pharmacy ids →
+  `404 INVITATION_NOT_FOUND`. Already accepted/revoked → `409
+  INVITATION_NOT_PENDING`; overdue → lazily `EXPIRED` + `409
+  INVITATION_EXPIRED`. Sets `revokedAt` + `revokedByUserId`. `ADMIN` can revoke
+  only lower-role invitations.
+- **Accept:** authenticated + verified user; the invitation email must equal the
+  user's email (`403 INVITATION_EMAIL_MISMATCH`). Unknown token → `404
+  INVITATION_NOT_FOUND`; revoked → `409 INVITATION_REVOKED`; overdue → lazily
+  `EXPIRED` + `409 INVITATION_EXPIRED`; already accepted → `409
+  INVITATION_ALREADY_ACCEPTED`; existing membership → `409 USER_ALREADY_MEMBER`;
+  inactive pharmacy → `409 PHARMACY_NOT_ACTIVE`. Acceptance locks the invitation
+  row (`SELECT … FOR UPDATE`), creates an `ACTIVE` membership, marks the
+  invitation `ACCEPTED` with `acceptedAt` + `acceptedByUserId`, and audits
+  `pharmacy.invitation.accepted` in one transaction. Concurrent accepts produce
+  one `200` and one `409`.
+- **Rate limits:** create 10/hour/user + 30/hour/pharmacy; accept 10/hour/user,
+  all with a 1-hour block. Validation runs before the limiter so invalid bodies
+  do not consume the budget.
+- **Audit:** `pharmacy.invitation.created`, `…revoked`, `…accepted`. Never store
+  the raw token or token hash in audit metadata.
+- **Logging:** pino redacts `req.body.token` and `*.token`; the console mail
+  driver is the only place the link may be printed, and only in development.
+- **Env:** `INVITATION_TTL_DAYS` (default 7, 1–30).
+- **Testing:** `tests/invitations.test.ts` covers create/list/revoke/accept,
+  role restrictions, membership conflicts, the pending cap, lazy expiry, email
+  failure (`emailSent: false`), cross-pharmacy 404s, concurrent accept, rate
+  limits, and token handling. `tests/logger-redaction.test.ts` proves the
+  invitation token never reaches the logs. `.http` coverage lives in
+  `invitations.http`.
+
+#### Phase 7B — Member management (not started)
+
+**Endpoints (planned)**
+
+| Method | Path                                                   | Notes                       |
+| ------ | ------------------------------------------------------ | --------------------------- |
+| GET    | `/api/v1/pharmacies/current/members`                   | OWNER/ADMIN only            |
+| PATCH  | `/api/v1/pharmacies/current/members/:id/role`          | same-role → `200` no-op     |
+| POST   | `/api/v1/pharmacies/current/members/:id/suspend`       |                             |
+| POST   | `/api/v1/pharmacies/current/members/:id/reactivate`    |                             |
+| DELETE | `/api/v1/pharmacies/current/members/:id`               | hard delete                 |
+| POST   | `/api/v1/pharmacies/current/members/leave`             |                             |
+
+- **Role matrix:** `OWNER` manages every non-OWNER role. `ADMIN` manages only
+  roles strictly below `ADMIN`. No promotion to `OWNER` in Phase 7; last-owner
+  protection is tested with direct DB fixtures. Ownership transfer is required
+  before production because the last `OWNER` cannot leave or be demoted.
+- **D13 revocation rule (changed 2026-12-12):** when a member is removed,
+  suspended, leaves, or is demoted so they can no longer invite, revoke every
+  `PENDING` invitation they created for that pharmacy in the same transaction,
+  write an audit row with reason `inviter_lost_access`, and keep invitations
+  created by other members untouched. Tests must assert each trigger, that the
+  old token then fails with `409 INVITATION_REVOKED`, and that other members'
+  invitations remain valid.
+- **Cross-pharmacy ids** return `404`, never `403`.
 
 ---
 
@@ -770,6 +899,7 @@ staff.
 - Phase 4: `REDIS_URL`, `RATE_LIMIT_BLOCK_SECONDS`, `CORS_ORIGINS`,
   `TRUST_PROXY`
 - Phase 5: `GOOGLE_CLIENT_ID` (optional; ID-token flow only, no client secret)
+- Phase 7A: `INVITATION_TTL_DAYS` (default 7, range 1–30)
 
 **Packages (approval required, nothing installed during planning)**
 
@@ -811,6 +941,35 @@ Already present: `jsonwebtoken`, `zod`, `bcrypt`, `helmet`, `compression`,
   go through the logger only. `audit_logs` is reserved for security-relevant
   events: refresh reuse detection, password reset/change, approvals, role
   changes.
+
+### Phase 7 decisions (approved 2026-12-12)
+
+- **D7.1:** approved `invitation_status` + `pharmacy_invitations`, including
+  `CHECK (email = lower(email))`.
+- **D7.2:** accept is `POST /api/v1/invitations/accept`; the email link uses the
+  `/invitations/accept#token=…` fragment. The frontend persists the token across
+  the login/register redirect.
+- **D7.3:** revoke returns `200` with the revoked invitation; leave is defined
+  with the 7B member endpoints.
+- **D7.4:** no promotion to `OWNER` in Phase 7. Last-owner protection is tested
+  with direct DB fixtures; ownership transfer is required before production.
+- **D7.5:** member list is OWNER/ADMIN only.
+- **D7.6:** ADMIN manages only roles strictly below ADMIN.
+- **D7.7:** any existing membership (any status) blocks an invitation.
+- **D7.8:** `INVITATION_TTL_DAYS` (default 7).
+- **D7.9:** create 10/hour/user + 30/hour/pharmacy; accept 10/hour/user.
+- **D7.10:** email failure returns `201 emailSent: false`; the token is never
+  returned or logged.
+- **D7.11:** error codes and lazy `EXPIRED` as documented in Phase 7A.
+- **D7.12:** same-role change is a `200` no-op.
+- **D7.13 (changed):** revoke a member's pending invitations when they are
+  removed, suspended, leave, or are demoted below invite capability; audit
+  `inviter_lost_access` in the same transaction. Implemented and tested in 7B.
+- **Future-schema note:** future domain tables must reference `users.id` (with
+  `ON DELETE SET NULL` where the row must survive), not a membership id,
+  because removal is a hard delete.
+- **Ownership transfer** is a production prerequisite: the last OWNER cannot
+  leave or be demoted.
 
 ### Original questions
 

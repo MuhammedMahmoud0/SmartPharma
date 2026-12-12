@@ -1,0 +1,248 @@
+# Phase 7A — staff invitations.
+#
+# Flow: an OWNER/ADMIN creates an invitation, the raw token is emailed (never
+# returned by the API), and the invitee accepts it with the token in the POST
+# body. The token is single-use and scoped to the invited email.
+#
+# Setup:
+#   1. Mint tokens for the existing pharmacy identities:
+#        pnpm exec tsx src/scripts/mint-dev-token.ts owner.a@smartpharma.dev
+#        pnpm exec tsx src/scripts/mint-dev-token.ts admin.a@smartpharma.dev
+#        pnpm exec tsx src/scripts/mint-dev-token.ts pharmacist.a@smartpharma.dev
+#   2. Register + verify a fresh invitee, then mint its token:
+#        pnpm exec tsx src/scripts/mint-dev-token.ts invitee.one@smartpharma.dev
+#   3. Add the tokens to http-client.private.env.json:
+#        OWNER_A_TOKEN, ADMIN_A_TOKEN, PHARMACIST_A_TOKEN, INVITEE_TOKEN
+#      and set INVITEE_EMAIL=invitee.one@smartpharma.dev.
+#
+# The API never returns the invitation token. With MAIL_DRIVER=console it is
+# printed in the server log inside the invitation link; copy it into
+# INVITATION_TOKEN (development only).
+#
+# Every block replays an explicit bearer token or asserts an auth/role failure,
+# so every block opts out of the cookie jar.
+
+# Create + list
+
+### OWNER invites a PHARMACIST (expect 201, emailSent true, no token)
+# @name createInvitation
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "{{INVITEE_EMAIL}}",
+    "role": "PHARMACIST"
+}
+
+> {%
+    client.global.set("INVITATION_ID", response.body.data.invitation.id);
+%}
+
+### OWNER invites an ADMIN (expect 201)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "admin.two.{{$timestamp}}@smartpharma.dev",
+    "role": "ADMIN"
+}
+
+### ADMIN invites a PHARMACIST (expect 201)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "pharmacist.two.{{$timestamp}}@smartpharma.dev",
+    "role": "PHARMACIST"
+}
+
+### ADMIN invites another ADMIN (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{ADMIN_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "admin.three.{{$timestamp}}@smartpharma.dev",
+    "role": "ADMIN"
+}
+
+### OWNER role is not invitable (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "owner.two.{{$timestamp}}@smartpharma.dev",
+    "role": "OWNER"
+}
+
+### Duplicate pending email (expect 409 INVITATION_ALREADY_PENDING)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "{{INVITEE_EMAIL}}",
+    "role": "PHARMACIST"
+}
+
+### Existing member (expect 409 USER_ALREADY_MEMBER)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "{{pharmacistAEmail}}",
+    "role": "PHARMACIST"
+}
+
+### Pharmacist cannot invite (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "nobody.{{$timestamp}}@smartpharma.dev",
+    "role": "PHARMACIST"
+}
+
+### Non-member gets no access (expect 403 TENANT_ACCESS_DENIED)
+# @no-cookie-jar
+POST {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{betaPharmacyId}}
+Content-Type: application/json
+
+{
+    "email": "nobody.{{$timestamp}}@smartpharma.dev",
+    "role": "PHARMACIST"
+}
+
+### List pending invitations (expect 200, no token/hash)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Pharmacist cannot list (expect 403 ROLE_FORBIDDEN)
+# @no-cookie-jar
+GET {{baseUrl}}/pharmacies/current/invitations
+Authorization: Bearer {{PHARMACIST_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+# Revoke
+
+### OWNER revokes the invitee invitation (expect 200 REVOKED)
+# @no-cookie-jar
+DELETE {{baseUrl}}/pharmacies/current/invitations/{{INVITATION_ID}}
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Revoking it again (expect 409 INVITATION_NOT_PENDING)
+# @no-cookie-jar
+DELETE {{baseUrl}}/pharmacies/current/invitations/{{INVITATION_ID}}
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{alphaPharmacyId}}
+
+### Cross-pharmacy revoke (expect 404 INVITATION_NOT_FOUND)
+# @no-cookie-jar
+DELETE {{baseUrl}}/pharmacies/current/invitations/{{INVITATION_ID}}
+Authorization: Bearer {{OWNER_A_TOKEN}}
+X-Pharmacy-Id: {{betaPharmacyId}}
+
+# Accept
+#
+# Create a fresh invitation for INVITEE_EMAIL, copy the token from the server
+# log link (#token=...), and set INVITATION_TOKEN before these blocks.
+
+### Accept the invitation (expect 200, ACTIVE membership)
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Authorization: Bearer {{INVITEE_TOKEN}}
+Content-Type: application/json
+
+{
+    "token": "{{INVITATION_TOKEN}}"
+}
+
+### Accept the same token again (expect 409 INVITATION_ALREADY_ACCEPTED)
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Authorization: Bearer {{INVITEE_TOKEN}}
+Content-Type: application/json
+
+{
+    "token": "{{INVITATION_TOKEN}}"
+}
+
+### Another user accepts someone else's token (expect 403 INVITATION_EMAIL_MISMATCH)
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Authorization: Bearer {{OWNER_A_TOKEN}}
+Content-Type: application/json
+
+{
+    "token": "{{INVITATION_TOKEN}}"
+}
+
+### Unknown token (expect 404 INVITATION_NOT_FOUND)
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Authorization: Bearer {{INVITEE_TOKEN}}
+Content-Type: application/json
+
+{
+    "token": "inv_this_token_does_not_exist"
+}
+
+### Unknown body field (expect 400 VALIDATION_ERROR)
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Authorization: Bearer {{INVITEE_TOKEN}}
+Content-Type: application/json
+
+{
+    "token": "{{INVITATION_TOKEN}}",
+    "role": "ADMIN"
+}
+
+### No access token (expect 401 UNAUTHORIZED)
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Content-Type: application/json
+
+{
+    "token": "{{INVITATION_TOKEN}}"
+}
+
+### Accept a revoked invitation (expect 409 INVITATION_REVOKED)
+#
+# Create a second invitation for INVITEE_EMAIL, revoke it with the owner, then
+# set REVOKED_INVITATION_TOKEN and run this block.
+# @no-cookie-jar
+POST {{baseUrl}}/invitations/accept
+Authorization: Bearer {{INVITEE_TOKEN}}
+Content-Type: application/json
+
+{
+    "token": "{{REVOKED_INVITATION_TOKEN}}"
+}

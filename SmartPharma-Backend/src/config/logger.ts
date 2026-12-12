@@ -4,33 +4,26 @@ import { env } from "./env";
 const isDev = env.NODE_ENV === "development";
 const isTest = env.NODE_ENV === "test";
 
+export const redactPaths = [
+    "req.headers.authorization",
+    "req.headers.cookie",
+    "res.headers['set-cookie']",
+    "password",
+    "refreshToken",
+    "accessToken",
+    "*.password",
+    "*.currentPassword",
+    "*.newPassword",
+    "*.refreshToken",
+    "*.accessToken",
+    "req.body.code",
+    "req.body.token",
+    "*.token",
+];
+
 const options: pino.LoggerOptions = {
     redact: {
-        // paths: [
-        //     "req.headers.authorization",
-        //     "req.headers.cookie",
-        //     "res.headers['set-cookie']",
-        //     "*.password",
-        //     "*.currentPassword",
-        //     "*.newPassword",
-        //     "*.code",
-        //     "*.refreshToken",
-        //     "*.accessToken",
-        // ],
-        paths: [
-            "req.headers.authorization",
-            "req.headers.cookie",
-            "res.headers['set-cookie']",
-            "password",
-            "refreshToken",
-            "accessToken",
-            "*.password",
-            "*.currentPassword",
-            "*.newPassword",
-            "*.refreshToken",
-            "*.accessToken",
-            "req.body.code",
-        ],
+        paths: redactPaths,
         censor: "[REDACTED]",
     },
     ...(isDev

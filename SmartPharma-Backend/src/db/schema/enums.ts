@@ -29,3 +29,10 @@ export const otpPurposeEnum = pgEnum("otp_purpose", [
 ]);
 
 export const oauthProviderEnum = pgEnum("oauth_provider", ["GOOGLE"]);
+
+export const invitationStatusEnum = pgEnum("invitation_status", [
+    "PENDING",
+    "ACCEPTED",
+    "REVOKED",
+    "EXPIRED",
+]);
