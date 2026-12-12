@@ -1,14 +1,14 @@
 # SmartPharma — Authentication & Authorization Plan
 
-Status: **approved — Phases 1–6 implemented; Phase 7A/7B implemented (awaiting review)**
+Status: **approved — Phases 1–7 implemented and committed; Phase 7A: c344fcb, Phase 7B: 69e8da7**
 Scope: Phases 1–7 (Phase 7 split into 7A invitations and 7B member management)
 Last updated: 2026-12-12
 
 Approved on 2026-12-03. Phase 7 decisions were approved on 2026-12-12 and are
 recorded in section 9. Phases 1–6 are implemented, tested, and committed.
-Phase 7A/7B are implemented and awaiting review. Migration `0002` is generated
-and applied to `smartpharma_test` only; it is not yet applied to the dev
-database. Phase 7B needs no schema change.
+Phase 7A and 7B are implemented and committed as `c344fcb` and `69e8da7`.
+Migration `0002` is generated and applied to both `smartpharma` and
+`smartpharma_test`. Phase 7B needs no schema change.
 
 ---
 
@@ -178,8 +178,16 @@ Notes:
 
 ## 4. Database / schema changes (needs explicit approval)
 
-One migration in Phase 1 (`0001_auth_foundation.sql`) so later phases are
-code-only.
+The generated migration history is:
+
+- `0000_clear_jetstream.sql` — initial enums, users, pharmacies, memberships,
+  refresh tokens.
+- `0001_open_hitman.sql` — auth/OAuth/OTP/audit tables, nullable password,
+  review columns, token metadata.
+- `0002_pharmacy_invitations.sql` — invitation enum, table, checks, indexes,
+  foreign keys.
+
+Phase 7B needs no additional schema change.
 
 ### 4.1 `users` — allow Google-only accounts
 
@@ -768,10 +776,10 @@ Status: **implemented (2026-12-11), awaiting review**.
 
 ### Phase 7 — Staff invitations + member management (approved 2026-12-12)
 
-Split into **7A — invitations** and **7B — member management**. Implement and
-review 7A first; do not start 7B until 7A is accepted.
+Split into **7A — invitations** and **7B — member management**. Both phases are
+implemented and committed; 7B followed 7A.
 
-#### Phase 7A — Invitations (implemented 2026-12-12, awaiting review)
+#### Phase 7A — Invitations (implemented and committed 2026-12-12 in c344fcb)
 
 **Endpoints**
 
@@ -835,7 +843,7 @@ review 7A first; do not start 7B until 7A is accepted.
   invitation token never reaches the logs. `.http` coverage lives in
   `invitations.http`.
 
-#### Phase 7B — Member management (implemented 2026-12-12, awaiting review)
+#### Phase 7B — Member management (implemented and committed 2026-12-12 in 69e8da7)
 
 **Endpoints**
 
@@ -948,8 +956,10 @@ Already present: `jsonwebtoken`, `zod`, `bcrypt`, `helmet`, `compression`,
 
 ### Approved decisions (2026-12-03)
 
-- **D1:** all schema changes approved, one migration. Actual file:
-  `src/db/migrations/0001_open_hitman.sql` (drizzle-kit generated name).
+- **D1:** all schema changes approved. Actual migrations:
+  `src/db/migrations/0000_clear_jetstream.sql`,
+  `src/db/migrations/0001_open_hitman.sql`, and
+  `src/db/migrations/0002_pharmacy_invitations.sql`.
 - **D2:** opaque refresh token + SHA-256. **D3:** cookie-only for web; body
   token allowed outside production only, for `.http` testing.
 - **D4:** HMAC-SHA256 + pepper. **D5:** bcrypt cost 12.
@@ -1006,7 +1016,8 @@ Already present: `jsonwebtoken`, `zod`, `bcrypt`, `helmet`, `compression`,
 
 - **D1. Schema approval** — nullable `password_hash`; new `otp_codes`,
   `oauth_accounts`, `audit_logs`; `refresh_tokens` metadata + unique hash;
-  `pharmacies` review columns. One migration. ✅/❌ per item.
+  `pharmacies` review columns. Migrations `0000_clear_jetstream.sql` through
+  `0002_pharmacy_invitations.sql`. ✅/❌ per item.
 - **D2. Refresh token format** — opaque random + SHA-256 (recommended) vs JWT.
 - **D3. Refresh delivery** — cookie-only for web (recommended), plus optional
   body for non-browser clients? Or cookie-only everywhere?
